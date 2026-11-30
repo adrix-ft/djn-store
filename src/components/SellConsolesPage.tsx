@@ -338,17 +338,6 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
       ? 'Good (Minor wear, 100% working)'
       : 'Fair (Visible marks, fully functional)';
 
-  const waMessage = encodeURIComponent(
-    `Hi DJN Tech! I would like to sell my gaming console:\n\n` +
-    `• Model: ${currentModel.name}\n` +
-    `• Condition: ${conditionLabel}\n` +
-    `• Extra Controller: ${hasExtraController ? 'Yes' : 'No'}\n` +
-    `• Original Box: ${hasOriginalBox ? 'Yes' : 'No'}\n` +
-    `• Games Included: ${extraGamesCount}\n\n` +
-    `• Estimated Quote: ₹${totalCashEstimate.toLocaleString('en-IN')} Cash / ₹${storeCreditEstimate.toLocaleString('en-IN')} Store Credit\n\n` +
-    `Please share the doorstep pickup and inspection details.`
-  );
-
   const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -783,7 +772,7 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
               </div>
 
               {/* Action Buttons */}
-              <div className="space-y-3 pt-2">
+              <div className="pt-2">
                 <button
                   onClick={() => setIsBookingOpen(true)}
                   className="w-full bg-[#111827] dark:bg-blue-600 hover:bg-[#1a73e8] dark:hover:bg-blue-700 text-white font-bold py-3.5 px-4 rounded-xl text-sm transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
@@ -791,16 +780,6 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                   <Truck className="w-4 h-4 text-emerald-400" />
                   <span>Request Free Doorstep Pickup</span>
                 </button>
-
-                <a
-                  href={`https://wa.me/918446439374?text=${waMessage}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="w-full bg-[#25d366] hover:bg-[#20ba59] text-white font-bold py-3 px-4 rounded-xl text-sm transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>Sell on WhatsApp (+91 84464 39374)</span>
-                </a>
               </div>
 
               {/* Assured value badges */}
