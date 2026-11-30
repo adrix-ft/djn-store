@@ -260,6 +260,14 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
       if (success) {
         setBookingId(newId);
         setBookingSuccess(true);
+        try {
+          const stored = JSON.parse(localStorage.getItem('djn_user_trade_ins') || '[]');
+          if (!stored.includes(newId)) {
+            localStorage.setItem('djn_user_trade_ins', JSON.stringify([newId, ...stored]));
+          }
+        } catch (e) {
+          console.warn('[LocalStorage] Could not cache trade-in request id:', e);
+        }
       } else {
         setFormError('Could not save your sell request. Please check your network and try again.');
       }

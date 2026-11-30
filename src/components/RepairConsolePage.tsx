@@ -493,6 +493,14 @@ export const RepairConsolePage: React.FC<RepairConsolePageProps> = ({
       if (success) {
         setBookingId(newId);
         setBookingSuccess(true);
+        try {
+          const stored = JSON.parse(localStorage.getItem('djn_user_repairs') || '[]');
+          if (!stored.includes(newId)) {
+            localStorage.setItem('djn_user_repairs', JSON.stringify([newId, ...stored]));
+          }
+        } catch (e) {
+          console.warn('[LocalStorage] Could not cache repair request id:', e);
+        }
       } else {
         setFormError('Could not save your repair booking. Please check your connection and try again.');
       }

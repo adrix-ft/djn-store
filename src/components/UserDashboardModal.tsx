@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -28,8 +28,24 @@ import {
   Copy,
   AlertCircle,
   ArrowLeft,
+  ArrowLeftRight,
+  Wrench,
+  Camera,
+  Maximize2,
+  Search,
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
 } from 'lucide-react';
 import { AuthUser, Order, Product, Condition } from '../types/store';
+import {
+  TradeInRequest,
+  RepairRequest,
+  fetchUserTradeInRequestsFromDB,
+  fetchUserRepairRequestsFromDB,
+  lookupRequestById,
+} from '../lib/supabase';
 import { GoogleLogoIcon } from './GoogleLogoIcon';
 import { BrandLogo } from './BrandLogo';
 
@@ -44,7 +60,7 @@ interface UserDashboardModalProps {
   onAddToCart?: (product: Product, condition?: Condition) => void;
 }
 
-type DashboardTab = 'orders' | 'profile' | 'warranty' | 'wishlist';
+type DashboardTab = 'orders' | 'requests' | 'profile' | 'warranty' | 'wishlist';
 
 export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
   isOpen,
@@ -62,6 +78,85 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<Order | null>(null);
   const [copiedOrderId, setCopiedOrderId] = useState<string | null>(null);
+
+  // Requests state (Sell & Repair Requests)
+  const [userTradeIns, setUserTradeIns] = useState<TradeInRequest[]>([]);
+  const [userRepairs, setUserRepairs] = useState<RepairRequest[]>([]);
+  const [isLoadingRequests, setIsLoadingRequests] = useState(false);
+  const [requestTypeFilter, setRequestTypeFilter] = useState<'all' | 'sell' | 'repair'>('all');
+  const [requestSearch, setRequestSearch] = useState('');
+  const [directLookupId, setDirectLookupId] = useState('');
+  const [lookupResult, setLookupResult] = useState<{ type: 'trade_in' | 'repair'; data: TradeInRequest | RepairRequest } | null>(null);
+  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [copiedRequestId, setCopiedRequestId] = useState<string | null>(null);
+
+  // High-res photo preview lightbox state
+  const [lightboxPreview, setLightboxPreview] = useState<{
+    isOpen: boolean;
+    images: string[];
+    currentIndex: number;
+    title: string;
+  }>({
+    isOpen: false,
+    images: [],
+    currentIndex: 0,
+    title: '',
+  });
+
+  const loadUserRequests = async () => {
+    setIsLoadingRequests(true);
+    try {
+      let localTradeIds: string[] = [];
+      let localRepairIds: string[] = [];
+      try {
+        localTradeIds = JSON.parse(localStorage.getItem('djn_user_trade_ins') || '[]');
+        localRepairIds = JSON.parse(localStorage.getItem('djn_user_repairs') || '[]');
+      } catch {}
+
+      const [trades, repairs] = await Promise.all([
+        fetchUserTradeInRequestsFromDB(user.email, localTradeIds),
+        fetchUserRepairRequestsFromDB(user.email, localRepairIds),
+      ]);
+      setUserTradeIns(trades);
+      setUserRepairs(repairs);
+    } catch (err) {
+      console.error('[User Dashboard] Failed to load requests:', err);
+    } finally {
+      setIsLoadingRequests(false);
+    }
+  };
+
+  useEffect(() => {
+    loadUserRequests();
+  }, [user.email]);
+
+  const handleDirectLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!directLookupId.trim()) return;
+    setIsLookingUp(true);
+    setLookupError(null);
+    setLookupResult(null);
+
+    try {
+      const res = await lookupRequestById(directLookupId.trim());
+      if (res) {
+        setLookupResult(res);
+      } else {
+        setLookupError(`No sell or repair request found matching "${directLookupId.trim()}".`);
+      }
+    } catch {
+      setLookupError('Could not look up request. Please verify ID format.');
+    } finally {
+      setIsLookingUp(false);
+    }
+  };
+
+  const handleCopyRequestId = (id: string) => {
+    navigator.clipboard.writeText(id);
+    setCopiedRequestId(id);
+    setTimeout(() => setCopiedRequestId(null), 2000);
+  };
 
   // Address editing state
   const [savedAddress, setSavedAddress] = useState(() => {
@@ -300,16 +395,22 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
             </div>
 
             {/* Quick Metrics Bar */}
-            <div className="grid grid-cols-3 gap-2 sm:gap-4 bg-white/10 backdrop-blur-md rounded-2xl p-2.5 sm:p-3.5 border border-white/15 shrink-0">
-              <div className="text-center px-2 sm:px-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 bg-white/10 backdrop-blur-md rounded-2xl p-2.5 sm:p-3 border border-white/15 shrink-0">
+              <div className="text-center px-2 sm:px-3">
                 <span className="text-[10px] uppercase font-semibold text-blue-200 block">Orders Placed</span>
                 <span className="text-base sm:text-xl font-black text-white">{userOrders.length}</span>
               </div>
-              <div className="text-center px-2 sm:px-4 border-x border-white/15">
+              <div className="text-center px-2 sm:px-3 border-l sm:border-x border-white/15">
                 <span className="text-[10px] uppercase font-semibold text-blue-200 block">In Transit</span>
                 <span className="text-base sm:text-xl font-black text-amber-300">{activeShipments}</span>
               </div>
-              <div className="text-center px-2 sm:px-4">
+              <div className="text-center px-2 sm:px-3 border-t sm:border-t-0 sm:border-r border-white/15">
+                <span className="text-[10px] uppercase font-semibold text-blue-200 block">Sell & Repairs</span>
+                <span className="text-base sm:text-xl font-black text-cyan-300">
+                  {userTradeIns.length + userRepairs.length}
+                </span>
+              </div>
+              <div className="text-center px-2 sm:px-3 border-t sm:border-t-0 border-l border-white/15">
                 <span className="text-[10px] uppercase font-semibold text-blue-200 block">Total Spent</span>
                 <span className="text-base sm:text-xl font-black text-emerald-300 font-mono">
                   ₹{totalSpent.toLocaleString('en-IN')}
@@ -322,6 +423,7 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
           <div className="flex items-center gap-1.5 sm:gap-2 mt-5 pt-3.5 border-t border-white/15 overflow-x-auto no-scrollbar">
             {[
               { id: 'orders' as DashboardTab, label: 'My Orders & Shipments', shortLabel: 'Orders', icon: Package, count: userOrders.length },
+              { id: 'requests' as DashboardTab, label: 'Sell & Repair Requests', shortLabel: 'Requests', icon: ArrowLeftRight, count: userTradeIns.length + userRepairs.length },
               { id: 'profile' as DashboardTab, label: 'Profile & Address', shortLabel: 'Profile', icon: User },
               { id: 'warranty' as DashboardTab, label: 'Shop Warranty', shortLabel: 'Warranty', icon: ShieldCheck },
               { id: 'wishlist' as DashboardTab, label: 'Saved Wishlist', shortLabel: 'Wishlist', icon: Heart, count: wishlist.length },
@@ -599,6 +701,657 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                     </div>
                   );
                 })
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: MY SELL & REPAIR REQUESTS */}
+          {activeTab === 'requests' && (
+            <div className="space-y-6">
+              {/* Filter, Refresh & Track Search Toolbar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-gray-100 dark:border-gray-800">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {[
+                    { id: 'all' as const, label: `All Requests (${userTradeIns.length + userRepairs.length})` },
+                    { id: 'sell' as const, label: `Sell Consoles (${userTradeIns.length})` },
+                    { id: 'repair' as const, label: `Repairs (${userRepairs.length})` },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setRequestTypeFilter(f.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                        requestTypeFilter === f.id
+                          ? 'bg-blue-600 text-white shadow-2xs font-bold'
+                          : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+
+                  <button
+                    onClick={loadUserRequests}
+                    disabled={isLoadingRequests}
+                    className="p-1.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 transition-colors cursor-pointer shrink-0"
+                    title="Refresh requests status"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingRequests ? 'animate-spin text-blue-600' : ''}`} />
+                  </button>
+                </div>
+
+                {/* Direct ID Lookup Form */}
+                <form onSubmit={handleDirectLookup} className="flex items-center gap-2 shrink-0">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-2 text-gray-400" />
+                    <input
+                      type="text"
+                      value={directLookupId}
+                      onChange={(e) => setDirectLookupId(e.target.value)}
+                      placeholder="Track by ID (DJN-SELL-...)"
+                      className="pl-8 pr-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#1a2333] text-xs text-gray-800 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:border-blue-500 w-48 sm:w-56"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isLookingUp || !directLookupId.trim()}
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {isLookingUp ? '...' : 'Track'}
+                  </button>
+                </form>
+              </div>
+
+              {/* Direct Lookup Error / Result Alert */}
+              {lookupError && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-xs flex items-center justify-between">
+                  <span>{lookupError}</span>
+                  <button onClick={() => setLookupError(null)} className="text-amber-600 hover:text-amber-900">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* Direct Lookup Result Card (if searched) */}
+              {lookupResult && (
+                <div className="p-4 rounded-2xl border-2 border-blue-500 bg-blue-50/20 dark:bg-blue-950/30 space-y-3 relative">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-blue-600 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4" />
+                      Tracked Request Result: #{lookupResult.data.id}
+                    </span>
+                    <button
+                      onClick={() => setLookupResult(null)}
+                      className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer text-xs flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Dismiss</span>
+                    </button>
+                  </div>
+                  <p className="text-xs text-gray-700 dark:text-gray-300">
+                    Status: <strong className="text-blue-600">{lookupResult.data.status}</strong> ·{' '}
+                    {lookupResult.type === 'trade_in'
+                      ? (lookupResult.data as TradeInRequest).model_name
+                      : (lookupResult.data as RepairRequest).console_type}
+                  </p>
+                </div>
+              )}
+
+              {/* Loading State */}
+              {isLoadingRequests ? (
+                <div className="p-12 text-center bg-white dark:bg-[#161f30] rounded-3xl border border-gray-200/80 dark:border-gray-800">
+                  <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto mb-2" />
+                  <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                    Loading your sell & repair requests...
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* Requests Grid / Cards */}
+                  {userTradeIns.length === 0 && userRepairs.length === 0 ? (
+                    <div className="text-center py-12 px-4 rounded-3xl border-2 border-dashed border-gray-200 dark:border-gray-800 space-y-4">
+                      <div className="w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+                        <ArrowLeftRight className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-gray-800 dark:text-gray-200">
+                          No Sell or Repair Requests Found
+                        </h4>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1 leading-relaxed">
+                          Want to trade in an old gaming console for instant cash or book a certified doorstep repair?
+                          Submit a request online with photos to track its live progress here.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                        <button
+                          onClick={() => {
+                            onClose();
+                            onContinueShopping();
+                          }}
+                          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                          <span>Sell Your Console</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            onClose();
+                            onContinueShopping();
+                          }}
+                          className="px-4 py-2 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Wrench className="w-3.5 h-3.5" />
+                          <span>Book Console Repair</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-5">
+                      {/* 1. TRADE-IN / SELL REQUESTS CARDS */}
+                      {(requestTypeFilter === 'all' || requestTypeFilter === 'sell') &&
+                        userTradeIns.map((trade) => {
+                          const isCancelled = trade.status === 'Cancelled';
+                          const isCompleted = trade.status === 'Completed';
+                          const isInspected = trade.status === 'Inspected';
+                          const isPending = trade.status === 'Pending Pickup';
+
+                          return (
+                            <div
+                              key={trade.id}
+                              className="rounded-3xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-[#161f30] overflow-hidden shadow-xs hover:border-blue-500/40 transition-all space-y-4 p-5 sm:p-6"
+                            >
+                              {/* Request Card Top Header */}
+                              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100 dark:border-gray-800">
+                                <div className="flex items-center gap-2 sm:gap-3">
+                                  <span className="px-2.5 py-1 rounded-lg text-xs font-extrabold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
+                                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                                    SELL / BUYBACK
+                                  </span>
+                                  <span className="font-mono text-sm font-black text-gray-900 dark:text-white">
+                                    #{trade.id}
+                                  </span>
+                                  <button
+                                    onClick={() => handleCopyRequestId(trade.id)}
+                                    className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-0.5 rounded cursor-pointer"
+                                    title="Copy Request ID"
+                                  >
+                                    {copiedRequestId === trade.id ? (
+                                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                    ) : (
+                                      <Copy className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  {isCompleted ? (
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Completed & Paid
+                                    </span>
+                                  ) : isInspected ? (
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                      <Clock className="w-3.5 h-3.5" />
+                                      Bench Testing in Lab
+                                    </span>
+                                  ) : isCancelled ? (
+                                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300 border border-red-200 dark:border-red-800">
+                                      Cancelled
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                      <Truck className="w-3.5 h-3.5" />
+                                      Doorstep Pickup Scheduled
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Explainer Status Banner */}
+                              <div
+                                className={`p-3.5 rounded-2xl text-xs flex items-start gap-2.5 ${
+                                  isCompleted
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900/50'
+                                    : isInspected
+                                    ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300 border border-blue-200/80 dark:border-blue-900/50'
+                                    : isCancelled
+                                    ? 'bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300 border border-red-200/80 dark:border-red-900/50'
+                                    : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-900/50'
+                                }`}
+                              >
+                                <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
+                                <div className="leading-relaxed">
+                                  {isCompleted ? (
+                                    <span>
+                                      <strong>Payment Transferred!</strong> 15-minute diagnostic passed. Cash quote of{' '}
+                                      <strong>₹{trade.cash_estimate.toLocaleString('en-IN')}</strong> transferred via UPI
+                                      to <strong>{trade.customer_upi || trade.customer_phone}</strong>.
+                                    </span>
+                                  ) : isInspected ? (
+                                    <span>
+                                      <strong>Diagnostic Bench Test in Progress:</strong> Your console has arrived safely
+                                      at DJN Tech testing lab. Our technician is verifying ports, disc drive, and NAND integrity.
+                                    </span>
+                                  ) : isCancelled ? (
+                                    <span>
+                                      <strong>Request Cancelled:</strong> This buyback request was marked as cancelled.
+                                    </span>
+                                  ) : (
+                                    <span>
+                                      <strong>Doorstep Pickup Active:</strong> Free insured courier pickup has been scheduled for{' '}
+                                      <strong>{trade.pickup_address}</strong>. Our logistics executive will call / WhatsApp{' '}
+                                      <strong>{trade.customer_phone}</strong> before arrival.
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* 4-Step Visual Progress Stepper */}
+                              {!isCancelled && (
+                                <div className="py-2 px-1">
+                                  <div className="grid grid-cols-4 relative">
+                                    {/* Connecting Progress Line */}
+                                    <div className="absolute top-4 left-[12.5%] right-[12.5%] h-1 bg-gray-200 dark:bg-gray-700 -z-0">
+                                      <div
+                                        className="h-full bg-blue-600 transition-all duration-500"
+                                        style={{
+                                          width: isCompleted ? '100%' : isInspected ? '66%' : isPending ? '33%' : '0%',
+                                        }}
+                                      />
+                                    </div>
+
+                                    {[
+                                      { label: 'Request Booked', done: true, current: false },
+                                      { label: 'Doorstep Pickup', done: isPending || isInspected || isCompleted, current: isPending },
+                                      { label: 'Lab Diagnostic', done: isInspected || isCompleted, current: isInspected },
+                                      { label: 'Instant Payout', done: isCompleted, current: isCompleted },
+                                    ].map((step, sIdx) => (
+                                      <div key={sIdx} className="flex flex-col items-center text-center relative z-10">
+                                        <div
+                                          className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all shadow-xs ${
+                                            step.done
+                                              ? 'bg-blue-600 text-white'
+                                              : 'bg-white dark:bg-gray-800 text-gray-400 border-2 border-gray-300 dark:border-gray-600'
+                                          }`}
+                                        >
+                                          {step.done ? <Check className="w-4 h-4" /> : sIdx + 1}
+                                        </div>
+                                        <span className="text-[11px] font-semibold text-gray-700 dark:text-gray-300 mt-1.5 hidden sm:block">
+                                          {step.label}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Content Details Grid */}
+                              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 text-xs pt-2">
+                                {/* Console & Quote (6 cols) */}
+                                <div className="md:col-span-6 p-4 rounded-2xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2">
+                                  <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">
+                                    Console & Quote Details
+                                  </span>
+                                  <div>
+                                    <h4 className="font-extrabold text-sm text-gray-900 dark:text-white">
+                                      {trade.model_name}
+                                    </h4>
+                                    <span className="text-[11px] text-blue-600 font-semibold uppercase">
+                                      Brand: {trade.brand}
+                                    </span>
+                                  </div>
+                                  <div className="space-y-1 text-gray-600 dark:text-gray-300">
+                                    <p>• Condition: <strong>{trade.condition}</strong></p>
+                                    <p>• Extra Controller: <strong>{trade.has_extra_controller ? 'Yes (+₹2,200)' : 'No'}</strong></p>
+                                    <p>• Warranty Seal: <strong>{trade.warranty_seal_intact ? 'Intact' : 'Opened / Damaged'}</strong></p>
+                                  </div>
+                                  <div className="pt-2 border-t border-gray-200/60 dark:border-gray-700/60 flex items-center justify-between">
+                                    <div>
+                                      <span className="text-[10px] text-gray-400">Locked Cash Quote</span>
+                                      <p className="font-mono text-base font-black text-emerald-600 dark:text-emerald-400">
+                                        ₹{trade.cash_estimate.toLocaleString('en-IN')}
+                                      </p>
+                                    </div>
+                                    <div className="text-right">
+                                      <span className="text-[10px] text-gray-400">Store Credit Option</span>
+                                      <p className="font-mono text-base font-black text-blue-600 dark:text-blue-400">
+                                        ₹{trade.store_credit_estimate.toLocaleString('en-IN')}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Uploaded Angle Photos (6 cols) */}
+                                <div className="md:col-span-6 p-4 rounded-2xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2 flex flex-col justify-between">
+                                  <div>
+                                    <div className="flex items-center justify-between mb-2">
+                                      <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider flex items-center gap-1.5">
+                                        <Camera className="w-3.5 h-3.5 text-blue-600" />
+                                        Your Uploaded Photos ({trade.photos?.length || 0})
+                                      </span>
+                                      {trade.photos && trade.photos.length > 0 && (
+                                        <span className="text-[10px] text-blue-600 font-semibold">
+                                          Click to enlarge
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    {trade.photos && trade.photos.length > 0 ? (
+                                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                                        {trade.photos.map((photoUrl, pIdx) => (
+                                          <div
+                                            key={pIdx}
+                                            onClick={() =>
+                                              setLightboxPreview({
+                                                isOpen: true,
+                                                images: trade.photos || [],
+                                                currentIndex: pIdx,
+                                                title: `My Sell Request: ${trade.model_name}`,
+                                              })
+                                            }
+                                            className="group relative aspect-square rounded-xl overflow-hidden bg-gray-200 dark:bg-gray-700 cursor-pointer border border-gray-200 dark:border-gray-700 shadow-2xs hover:shadow-md transition-all"
+                                            title="Click to view full photo"
+                                          >
+                                            <img
+                                              src={photoUrl}
+                                              alt={`Angle ${pIdx + 1}`}
+                                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                            />
+                                            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                              <Maximize2 className="w-4 h-4 drop-shadow" />
+                                            </div>
+                                            <span className="absolute bottom-0 inset-x-0 bg-black/60 text-white text-[9px] text-center font-bold py-0.5">
+                                              Angle {pIdx + 1}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <div className="p-3 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-center text-gray-400 text-xs">
+                                        No photos attached
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="pt-2 flex items-center justify-between border-t border-gray-200/60 dark:border-gray-700/60">
+                                    <span className="text-[11px] text-gray-500">Need updates?</span>
+                                    <a
+                                      href={`https://wa.me/918446439374?text=${encodeURIComponent(
+                                        `Hi DJN Tech, checking status of my sell request #${trade.id} for ${trade.model_name}.`
+                                      )}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-xs text-emerald-600 font-bold hover:underline flex items-center gap-1"
+                                    >
+                                      <MessageSquare className="w-3.5 h-3.5" />
+                                      <span>Chat on WhatsApp</span>
+                                    </a>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                      {/* 2. REPAIR REQUESTS CARDS */}
+                      {(requestTypeFilter === 'all' || requestTypeFilter === 'repair') &&
+                        userRepairs.map((repair) => {
+                          const isCancelled = repair.status === 'Cancelled';
+                          const isDelivered = repair.status === 'Delivered';
+                          const isTested = repair.status === 'Tested';
+                          const isInRepair = repair.status === 'In Repair';
+                          const isReceived = repair.status === 'Request Received';
+
+                          return (
+                            <div
+                              key={repair.id}
+                              className="rounded-3xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-[#161f30] overflow-hidden shadow-xs hover:border-blue-500/40 transition-all space-y-4 p-5 sm:p-6"
+                            >
+                              {/* Job Header */}
+                              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100 dark:border-gray-800">
+                                <div className="flex items-center gap-2 sm:gap-3">
+                                  <span className="px-2.5 py-1 rounded-lg text-xs font-extrabold bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                                    <Wrench className="w-3.5 h-3.5" />
+                                    CONSOLE REPAIR
+                                  </span>
+                                  <span className="font-mono text-sm font-black text-gray-900 dark:text-white">
+                                    #{repair.id}
+                                  </span>
+                                  <button
+                                    onClick={() => handleCopyRequestId(repair.id)}
+                                    className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-0.5 rounded cursor-pointer"
+                                    title="Copy Job ID"
+                                  >
+                                    {copiedRequestId === repair.id ? (
+                                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                    ) : (
+                                      <Copy className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  {isDelivered ? (
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Delivered (90-Day Warranty Active)
+                                    </span>
+                                  ) : isTested ? (
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                                      <Sparkles className="w-3.5 h-3.5" />
+                                      Tested & QA Passed
+                                    </span>
+                                  ) : isInRepair ? (
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                      <Wrench className="w-3.5 h-3.5" />
+                                      In Bench Repair
+                                    </span>
+                                  ) : isCancelled ? (
+                                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300 border border-red-200 dark:border-red-800">
+                                      Cancelled
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                      <Clock className="w-3.5 h-3.5" />
+                                      Request Received
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Explainer Banner */}
+                              <div
+                                className={`p-3.5 rounded-2xl text-xs flex items-start gap-2.5 ${
+                                  isDelivered
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900/50'
+                                    : isTested
+                                    ? 'bg-purple-50 dark:bg-purple-950/40 text-purple-800 dark:text-purple-300 border border-purple-200/80 dark:border-purple-900/50'
+                                    : isInRepair
+                                    ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300 border border-blue-200/80 dark:border-blue-900/50'
+                                    : isCancelled
+                                    ? 'bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300 border border-red-200/80 dark:border-red-900/50'
+                                    : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-900/50'
+                                }`}
+                              >
+                                <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
+                                <div className="leading-relaxed">
+                                  {isDelivered ? (
+                                    <span>
+                                      <strong>Repair Completed & Delivered!</strong> Your serviced console has been delivered
+                                      back to your doorstep. All replaced components and labor are protected under our{' '}
+                                      <strong>90-Day Free Warranty</strong>.
+                                    </span>
+                                  ) : isTested ? (
+                                    <span>
+                                      <strong>Quality Testing Complete:</strong> 40-point stress tests and thermal benchmarks have
+                                      passed successfully. Your hardware is packed and prepared for safe courier return.
+                                    </span>
+                                  ) : isInRepair ? (
+                                    <span>
+                                      <strong>Hardware Under Service:</strong> Console is on our certified technician's ESD-safe
+                                      workbench for component repair and cleaning.
+                                    </span>
+                                  ) : isCancelled ? (
+                                    <span>
+                                      <strong>Job Cancelled:</strong> This service job has been cancelled.
+                                    </span>
+                                  ) : (
+                                    <span>
+                                      <strong>Pickup Scheduled:</strong> Doorstep collection arranged for{' '}
+                                      <strong>{repair.pickup_address}</strong>. Courier will contact{' '}
+                                      <strong>{repair.customer_phone}</strong> to collect the device.
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* 4-Step Stepper */}
+                              {!isCancelled && (
+                                <div className="py-2 px-1">
+                                  <div className="grid grid-cols-4 relative">
+                                    <div className="absolute top-4 left-[12.5%] right-[12.5%] h-1 bg-gray-200 dark:bg-gray-700 -z-0">
+                                      <div
+                                        className="h-full bg-blue-600 transition-all duration-500"
+                                        style={{
+                                          width: isDelivered ? '100%' : isTested ? '66%' : isInRepair ? '33%' : '0%',
+                                        }}
+                                      />
+                                    </div>
+
+                                    {[
+                                      { label: 'Booking Received', done: true },
+                                      { label: 'Console Collected', done: isInRepair || isTested || isDelivered },
+                                      { label: 'Repair & QA', done: isTested || isDelivered },
+                                      { label: 'Safe Return', done: isDelivered },
+                                    ].map((step, sIdx) => (
+                                      <div key={sIdx} className="flex flex-col items-center text-center relative z-10">
+                                        <div
+                                          className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all shadow-xs ${
+                                            step.done
+                                              ? 'bg-blue-600 text-white'
+                                              : 'bg-white dark:bg-gray-800 text-gray-400 border-2 border-gray-300 dark:border-gray-600'
+                                          }`}
+                                        >
+                                          {step.done ? <Check className="w-4 h-4" /> : sIdx + 1}
+                                        </div>
+                                        <span className="text-[11px] font-semibold text-gray-700 dark:text-gray-300 mt-1.5 hidden sm:block">
+                                          {step.label}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Content Details Grid */}
+                              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 text-xs pt-2">
+                                {/* Hardware & Issue Details (6 cols) */}
+                                <div className="md:col-span-6 p-4 rounded-2xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2">
+                                  <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">
+                                    Device & Issue Details
+                                  </span>
+                                  <div>
+                                    <h4 className="font-extrabold text-sm text-gray-900 dark:text-white">
+                                      {repair.console_type}
+                                    </h4>
+                                    <span className="text-[11px] text-blue-600 font-semibold">
+                                      Fault: {repair.issue_title}
+                                    </span>
+                                  </div>
+
+                                  {repair.notes && (
+                                    <div className="p-2.5 rounded-xl bg-white dark:bg-gray-900/60 border border-gray-200/60 dark:border-gray-800 text-[11px] text-gray-600 dark:text-gray-300 leading-relaxed">
+                                      {repair.notes}
+                                    </div>
+                                  )}
+
+                                  <div className="pt-2 border-t border-gray-200/60 dark:border-gray-700/60 flex items-center justify-between">
+                                    <div>
+                                      <span className="text-[10px] text-gray-400">Estimated Repair Cost</span>
+                                      <p className="font-mono text-base font-black text-blue-600 dark:text-blue-400">
+                                        ₹{repair.estimated_cost.toLocaleString('en-IN')}
+                                      </p>
+                                    </div>
+                                    <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+                                      No-Fix No-Fee Policy
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {/* Uploaded Photos (6 cols) */}
+                                <div className="md:col-span-6 p-4 rounded-2xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2 flex flex-col justify-between">
+                                  <div>
+                                    <div className="flex items-center justify-between mb-2">
+                                      <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider flex items-center gap-1.5">
+                                        <Camera className="w-3.5 h-3.5 text-blue-600" />
+                                        Your Uploaded Photos ({repair.photos?.length || 0})
+                                      </span>
+                                      {repair.photos && repair.photos.length > 0 && (
+                                        <span className="text-[10px] text-blue-600 font-semibold">
+                                          Click to enlarge
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    {repair.photos && repair.photos.length > 0 ? (
+                                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                                        {repair.photos.map((photoUrl, pIdx) => (
+                                          <div
+                                            key={pIdx}
+                                            onClick={() =>
+                                              setLightboxPreview({
+                                                isOpen: true,
+                                                images: repair.photos || [],
+                                                currentIndex: pIdx,
+                                                title: `My Repair Job: ${repair.console_type}`,
+                                              })
+                                            }
+                                            className="group relative aspect-square rounded-xl overflow-hidden bg-gray-200 dark:bg-gray-700 cursor-pointer border border-gray-200 dark:border-gray-700 shadow-2xs hover:shadow-md transition-all"
+                                            title="Click to view full photo"
+                                          >
+                                            <img
+                                              src={photoUrl}
+                                              alt={`Angle ${pIdx + 1}`}
+                                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                            />
+                                            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                              <Maximize2 className="w-4 h-4 drop-shadow" />
+                                            </div>
+                                            <span className="absolute bottom-0 inset-x-0 bg-black/60 text-white text-[9px] text-center font-bold py-0.5">
+                                              Angle {pIdx + 1}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <div className="p-3 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-center text-gray-400 text-xs">
+                                        No photos attached
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="pt-2 flex items-center justify-between border-t border-gray-200/60 dark:border-gray-700/60">
+                                    <span className="text-[11px] text-gray-500">Need updates?</span>
+                                    <a
+                                      href={`https://wa.me/918446439374?text=${encodeURIComponent(
+                                        `Hi DJN Tech, checking status of my console repair #${repair.id} for ${repair.console_type}.`
+                                      )}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-xs text-emerald-600 font-bold hover:underline flex items-center gap-1"
+                                    >
+                                      <MessageSquare className="w-3.5 h-3.5" />
+                                      <span>Chat on WhatsApp</span>
+                                    </a>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1018,6 +1771,110 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* PHOTO LIGHTBOX PREVIEW MODAL */}
+      {lightboxPreview.isOpen && lightboxPreview.images.length > 0 && (
+        <div
+          className="fixed inset-0 z-[10001] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200"
+          onClick={() => setLightboxPreview((prev) => ({ ...prev, isOpen: false }))}
+        >
+          <div
+            className="relative max-w-4xl w-full max-h-[92vh] flex flex-col items-center bg-gray-950/95 rounded-3xl border border-gray-800 p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Top Bar */}
+            <div className="w-full flex items-center justify-between pb-3 border-b border-gray-800 text-white">
+              <div className="flex items-center gap-2">
+                <Camera className="w-4 h-4 text-emerald-400" />
+                <span className="text-xs sm:text-sm font-bold text-gray-200 truncate max-w-[240px] sm:max-w-md">
+                  {lightboxPreview.title || 'Product Photos'}
+                </span>
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-gray-800 text-gray-300">
+                  {lightboxPreview.currentIndex + 1} / {lightboxPreview.images.length}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={lightboxPreview.images[lightboxPreview.currentIndex]}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white transition-colors"
+                  title="Open full size in new tab"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setLightboxPreview((prev) => ({ ...prev, isOpen: false }))}
+                  className="p-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Main Image Viewport with Prev / Next */}
+            <div className="relative w-full flex-1 min-h-[300px] max-h-[68vh] flex items-center justify-center py-4 overflow-hidden">
+              <img
+                src={lightboxPreview.images[lightboxPreview.currentIndex]}
+                alt={`Photo angle ${lightboxPreview.currentIndex + 1}`}
+                className="max-w-full max-h-[62vh] object-contain rounded-2xl shadow-xl transition-all duration-200"
+              />
+
+              {lightboxPreview.images.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLightboxPreview((prev) => ({
+                        ...prev,
+                        currentIndex: (prev.currentIndex - 1 + prev.images.length) % prev.images.length,
+                      }));
+                    }}
+                    className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-gray-900/80 hover:bg-black text-white border border-gray-700 backdrop-blur-md transition-all shadow-lg hover:scale-105"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLightboxPreview((prev) => ({
+                        ...prev,
+                        currentIndex: (prev.currentIndex + 1) % prev.images.length,
+                      }));
+                    }}
+                    className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-gray-900/80 hover:bg-black text-white border border-gray-700 backdrop-blur-md transition-all shadow-lg hover:scale-105"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* Thumbnails row */}
+            {lightboxPreview.images.length > 1 && (
+              <div className="w-full flex items-center justify-center gap-2 pt-3 border-t border-gray-800 overflow-x-auto pb-1">
+                {lightboxPreview.images.map((img, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setLightboxPreview((prev) => ({ ...prev, currentIndex: idx }))}
+                    className={`relative w-12 h-12 rounded-xl overflow-hidden border-2 transition-all flex-shrink-0 ${
+                      lightboxPreview.currentIndex === idx
+                        ? 'border-emerald-500 scale-105 ring-2 ring-emerald-500/30'
+                        : 'border-gray-800 opacity-60 hover:opacity-100 hover:border-gray-600'
+                    }`}
+                  >
+                    <img src={img} alt={`Angle ${idx + 1}`} className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

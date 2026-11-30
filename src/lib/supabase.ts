@@ -1019,6 +1019,203 @@ export async function deleteRepairRequestFromDB(id: string): Promise<boolean> {
 }
 
 /**
+ * Maps database row to TradeInRequest type
+ */
+export function mapTradeInRow(row: any): TradeInRequest {
+  return {
+    id: row.id,
+    brand: row.brand,
+    model_id: row.model_id,
+    model_name: row.model_name,
+    condition: row.condition,
+    warranty_seal_intact: Boolean(row.warranty_seal_intact),
+    has_extra_controller: Boolean(row.has_extra_controller),
+    cash_estimate: Number(row.cash_estimate) || 0,
+    store_credit_estimate: Number(row.store_credit_estimate) || 0,
+    customer_name: row.customer_name,
+    customer_phone: row.customer_phone,
+    customer_email: row.customer_email || undefined,
+    customer_upi: row.customer_upi || undefined,
+    pickup_address: row.pickup_address,
+    city: row.city || undefined,
+    pincode: row.pincode || undefined,
+    photos: Array.isArray(row.photos) ? row.photos : [],
+    status: row.status || 'Pending Pickup',
+    created_at: row.created_at,
+  };
+}
+
+/**
+ * Maps database row to RepairRequest type
+ */
+export function mapRepairRow(row: any): RepairRequest {
+  return {
+    id: row.id,
+    console_type: row.console_type,
+    issue_id: row.issue_id,
+    issue_title: row.issue_title,
+    estimated_cost: Number(row.estimated_cost) || 0,
+    customer_name: row.customer_name,
+    customer_phone: row.customer_phone,
+    customer_email: row.customer_email || undefined,
+    pickup_address: row.pickup_address,
+    city: row.city || undefined,
+    pincode: row.pincode || undefined,
+    photos: Array.isArray(row.photos) ? row.photos : [],
+    notes: row.notes || undefined,
+    status: row.status || 'Request Received',
+    created_at: row.created_at,
+  };
+}
+
+/**
+ * Customer / User: Fetch trade-in requests for a user by email or by booking IDs
+ */
+export async function fetchUserTradeInRequestsFromDB(
+  email?: string,
+  requestIds: string[] = []
+): Promise<TradeInRequest[]> {
+  try {
+    const results: TradeInRequest[] = [];
+    const seenIds = new Set<string>();
+
+    const cleanEmail = (email || '').trim().toLowerCase();
+
+    // 1. Fetch by customer_email
+    if (cleanEmail) {
+      const { data, error } = await supabase
+        .from('trade_in_requests')
+        .select('*')
+        .ilike('customer_email', cleanEmail)
+        .order('created_at', { ascending: false });
+
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          if (!seenIds.has(row.id)) {
+            seenIds.add(row.id);
+            results.push(mapTradeInRow(row));
+          }
+        }
+      }
+    }
+
+    // 2. Fetch by request IDs (e.g. from localStorage)
+    if (requestIds.length > 0) {
+      const missingIds = requestIds.filter((id) => !seenIds.has(id));
+      if (missingIds.length > 0) {
+        const { data, error } = await supabase
+          .from('trade_in_requests')
+          .select('*')
+          .in('id', missingIds);
+
+        if (!error && Array.isArray(data)) {
+          for (const row of data) {
+            if (!seenIds.has(row.id)) {
+              seenIds.add(row.id);
+              results.push(mapTradeInRow(row));
+            }
+          }
+        }
+      }
+    }
+
+    return results;
+  } catch (err) {
+    console.error('[Supabase] Error fetching user trade-in requests:', err);
+    return [];
+  }
+}
+
+/**
+ * Customer / User: Fetch repair requests for a user by email or by booking IDs
+ */
+export async function fetchUserRepairRequestsFromDB(
+  email?: string,
+  requestIds: string[] = []
+): Promise<RepairRequest[]> {
+  try {
+    const results: RepairRequest[] = [];
+    const seenIds = new Set<string>();
+
+    const cleanEmail = (email || '').trim().toLowerCase();
+
+    // 1. Fetch by customer_email
+    if (cleanEmail) {
+      const { data, error } = await supabase
+        .from('repair_requests')
+        .select('*')
+        .ilike('customer_email', cleanEmail)
+        .order('created_at', { ascending: false });
+
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          if (!seenIds.has(row.id)) {
+            seenIds.add(row.id);
+            results.push(mapRepairRow(row));
+          }
+        }
+      }
+    }
+
+    // 2. Fetch by request IDs (e.g. from localStorage)
+    if (requestIds.length > 0) {
+      const missingIds = requestIds.filter((id) => !seenIds.has(id));
+      if (missingIds.length > 0) {
+        const { data, error } = await supabase
+          .from('repair_requests')
+          .select('*')
+          .in('id', missingIds);
+
+        if (!error && Array.isArray(data)) {
+          for (const row of data) {
+            if (!seenIds.has(row.id)) {
+              seenIds.add(row.id);
+              results.push(mapRepairRow(row));
+            }
+          }
+        }
+      }
+    }
+
+    return results;
+  } catch (err) {
+    console.error('[Supabase] Error fetching user repair requests:', err);
+    return [];
+  }
+}
+
+/**
+ * Customer / User: Lookup any request by ID (sell or repair)
+ */
+export async function lookupRequestById(
+  id: string
+): Promise<{ type: 'trade_in' | 'repair'; data: TradeInRequest | RepairRequest } | null> {
+  try {
+    const cleanId = id.trim().toUpperCase();
+    if (!cleanId) return null;
+
+    if (cleanId.startsWith('DJN-SELL') || cleanId.includes('SELL')) {
+      const { data } = await supabase.from('trade_in_requests').select('*').eq('id', cleanId).maybeSingle();
+      if (data) return { type: 'trade_in', data: mapTradeInRow(data) };
+    } else if (cleanId.startsWith('DJN-FIX') || cleanId.includes('FIX')) {
+      const { data } = await supabase.from('repair_requests').select('*').eq('id', cleanId).maybeSingle();
+      if (data) return { type: 'repair', data: mapRepairRow(data) };
+    } else {
+      const { data: tData } = await supabase.from('trade_in_requests').select('*').eq('id', cleanId).maybeSingle();
+      if (tData) return { type: 'trade_in', data: mapTradeInRow(tData) };
+
+      const { data: rData } = await supabase.from('repair_requests').select('*').eq('id', cleanId).maybeSingle();
+      if (rData) return { type: 'repair', data: mapRepairRow(rData) };
+    }
+
+    return null;
+  } catch (err) {
+    console.error('[Supabase] Error looking up request by id:', err);
+    return null;
+  }
+}
+
+/**
  * Computes SHA-256 hash using the Web Crypto API
  */
 export async function hashPassword(plain: string): Promise<string> {
