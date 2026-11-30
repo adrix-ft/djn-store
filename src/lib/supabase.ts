@@ -537,6 +537,167 @@ export async function updateOrderStatusInDB(orderId: string, status: Order['stat
   }
 }
 
+export interface TradeInRequest {
+  id: string;
+  brand: string;
+  model_id: string;
+  model_name: string;
+  condition: string;
+  warranty_seal_intact: boolean;
+  has_extra_controller: boolean;
+  cash_estimate: number;
+  store_credit_estimate: number;
+  customer_name: string;
+  customer_phone: string;
+  customer_email?: string;
+  customer_upi?: string;
+  pickup_address: string;
+  city?: string;
+  pincode?: string;
+  photos?: string[];
+  status: 'Pending Pickup' | 'Inspected' | 'Completed' | 'Cancelled';
+  created_at?: string;
+}
+
+export interface RepairRequest {
+  id: string;
+  console_type: string;
+  issue_id: string;
+  issue_title: string;
+  estimated_cost: number;
+  customer_name: string;
+  customer_phone: string;
+  customer_email?: string;
+  pickup_address: string;
+  city?: string;
+  pincode?: string;
+  photos?: string[];
+  notes?: string;
+  status: 'Request Received' | 'In Repair' | 'Tested' | 'Delivered' | 'Cancelled';
+  created_at?: string;
+}
+
+export const SELL_REPAIR_BUCKET = 'sell and repair request';
+
+/**
+ * Compresses an image client-side to WebP format for fast uploads & low bandwidth
+ */
+export async function compressImageToWebP(
+  file: File,
+  maxWidth = 1400,
+  maxHeight = 1400,
+  quality = 0.82
+): Promise<Blob> {
+  return new Promise((resolve) => {
+    if (!file.type.startsWith('image/')) {
+      resolve(file);
+      return;
+    }
+
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      let width = img.width;
+      let height = img.height;
+
+      if (width > maxWidth || height > maxHeight) {
+        if (width / height > maxWidth / maxHeight) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        } else {
+          width = Math.round((width * maxHeight) / height);
+          height = maxHeight;
+        }
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(file);
+        return;
+      }
+
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, width, height);
+
+      canvas.toBlob(
+        (blob) => {
+          if (blob) {
+            resolve(blob);
+          } else {
+            resolve(file);
+          }
+        },
+        'image/webp',
+        quality
+      );
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Uploads 3-5 product photos to the Supabase Storage bucket 'sell and repair request'
+ */
+export async function uploadRequestPhotos(
+  files: File[],
+  category: 'sell' | 'repair',
+  requestId: string,
+  onProgress?: (progress: { current: number; total: number; percent: number }) => void
+): Promise<string[]> {
+  const uploadedUrls: string[] = [];
+  const total = files.length;
+
+  for (let i = 0; i < total; i++) {
+    const file = files[i];
+    const compressedBlob = await compressImageToWebP(file);
+    const cleanFileName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_').toLowerCase();
+    const extension = compressedBlob.type === 'image/webp' ? 'webp' : 'jpg';
+    const storagePath = `${category}/${requestId}/${Date.now()}_${i + 1}_${cleanFileName.replace(/\.[^/.]+$/, '')}.${extension}`;
+
+    const { error } = await supabase.storage
+      .from(SELL_REPAIR_BUCKET)
+      .upload(storagePath, compressedBlob, {
+        contentType: compressedBlob.type || 'image/webp',
+        upsert: true,
+      });
+
+    if (error) {
+      console.error(`[Supabase Storage] Error uploading ${file.name}:`, error);
+      throw new Error(`Upload failed for "${file.name}": ${error.message}`);
+    }
+
+    const { data: publicUrlData } = supabase.storage
+      .from(SELL_REPAIR_BUCKET)
+      .getPublicUrl(storagePath);
+
+    if (publicUrlData?.publicUrl) {
+      uploadedUrls.push(publicUrlData.publicUrl);
+    }
+
+    if (onProgress) {
+      onProgress({
+        current: i + 1,
+        total,
+        percent: Math.round(((i + 1) / total) * 100),
+      });
+    }
+  }
+
+  return uploadedUrls;
+}
+
 export async function submitTradeInRequestToDB(tradeInData: {
   id: string;
   brand: string;
@@ -549,11 +710,46 @@ export async function submitTradeInRequestToDB(tradeInData: {
   storeCreditEstimate: number;
   customerName: string;
   customerPhone: string;
+  customerEmail?: string;
   customerUpi?: string;
   pickupAddress: string;
+  city?: string;
+  pincode?: string;
+  photos?: string[];
 }): Promise<boolean> {
   try {
-    const { error } = await supabase.from('trade_in_requests').insert({
+    // 1. First attempt: Full payload with new columns
+    const fullPayload: any = {
+      id: tradeInData.id,
+      brand: tradeInData.brand,
+      model_id: tradeInData.modelId,
+      model_name: tradeInData.modelName,
+      condition: tradeInData.condition,
+      warranty_seal_intact: tradeInData.warrantySealIntact,
+      has_extra_controller: tradeInData.hasExtraController,
+      cash_estimate: tradeInData.cashEstimate,
+      store_credit_estimate: tradeInData.storeCreditEstimate,
+      customer_name: tradeInData.customerName,
+      customer_phone: tradeInData.customerPhone,
+      customer_email: tradeInData.customerEmail || null,
+      customer_upi: tradeInData.customerUpi || null,
+      pickup_address: tradeInData.pickupAddress,
+      city: tradeInData.city || null,
+      pincode: tradeInData.pincode || null,
+      photos: tradeInData.photos || [],
+      status: 'Pending Pickup',
+      created_at: new Date().toISOString(),
+    };
+
+    const { error: fullError } = await supabase.from('trade_in_requests').insert(fullPayload);
+
+    if (!fullError) {
+      return true;
+    }
+
+    // 2. If new columns do not exist yet in DB schema, fallback to base schema
+    console.warn('[Supabase] Full trade-in insert returned error, retrying base schema:', fullError.message);
+    const basePayload = {
       id: tradeInData.id,
       brand: tradeInData.brand,
       model_id: tradeInData.modelId,
@@ -566,15 +762,19 @@ export async function submitTradeInRequestToDB(tradeInData: {
       customer_name: tradeInData.customerName,
       customer_phone: tradeInData.customerPhone,
       customer_upi: tradeInData.customerUpi || null,
-      pickup_address: tradeInData.pickupAddress,
+      pickup_address: tradeInData.city || tradeInData.pincode
+        ? `${tradeInData.pickupAddress}, ${tradeInData.city || ''} - ${tradeInData.pincode || ''}`
+        : tradeInData.pickupAddress,
       status: 'Pending Pickup',
       created_at: new Date().toISOString(),
-    });
+    };
 
-    if (error) {
-      console.error('[Supabase] Trade-in submission error:', error);
+    const { error: baseError } = await supabase.from('trade_in_requests').insert(basePayload);
+    if (baseError) {
+      console.error('[Supabase] Trade-in base insert error:', baseError);
       return false;
     }
+
     return true;
   } catch (err) {
     console.error('[Supabase] Failed to submit trade-in request:', err);
@@ -590,11 +790,16 @@ export async function submitRepairRequestToDB(repairData: {
   estimatedCost: number;
   customerName: string;
   customerPhone: string;
+  customerEmail?: string;
   pickupAddress: string;
+  city?: string;
+  pincode?: string;
+  photos?: string[];
   notes?: string;
 }): Promise<boolean> {
   try {
-    const { error } = await supabase.from('repair_requests').insert({
+    // 1. First attempt: Full payload with new columns
+    const fullPayload: any = {
       id: repairData.id,
       console_type: repairData.consoleType,
       issue_id: repairData.issueId,
@@ -602,19 +807,213 @@ export async function submitRepairRequestToDB(repairData: {
       estimated_cost: repairData.estimatedCost,
       customer_name: repairData.customerName,
       customer_phone: repairData.customerPhone,
+      customer_email: repairData.customerEmail || null,
       pickup_address: repairData.pickupAddress,
+      city: repairData.city || null,
+      pincode: repairData.pincode || null,
+      photos: repairData.photos || [],
       notes: repairData.notes || null,
       status: 'Request Received',
       created_at: new Date().toISOString(),
-    });
+    };
+
+    const { error: fullError } = await supabase.from('repair_requests').insert(fullPayload);
+
+    if (!fullError) {
+      return true;
+    }
+
+    // 2. If new columns do not exist yet in DB schema, fallback to base schema
+    console.warn('[Supabase] Full repair insert returned error, retrying base schema:', fullError.message);
+    const basePayload = {
+      id: repairData.id,
+      console_type: repairData.consoleType,
+      issue_id: repairData.issueId,
+      issue_title: repairData.issueTitle,
+      estimated_cost: repairData.estimatedCost,
+      customer_name: repairData.customerName,
+      customer_phone: repairData.customerPhone,
+      pickup_address: repairData.city || repairData.pincode
+        ? `${repairData.pickupAddress}, ${repairData.city || ''} - ${repairData.pincode || ''}`
+        : repairData.pickupAddress,
+      notes: repairData.notes || null,
+      status: 'Request Received',
+      created_at: new Date().toISOString(),
+    };
+
+    const { error: baseError } = await supabase.from('repair_requests').insert(basePayload);
+    if (baseError) {
+      console.error('[Supabase] Repair base insert error:', baseError);
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    console.error('[Supabase] Failed to submit repair request:', err);
+    return false;
+  }
+}
+
+/**
+ * Admin: Fetch all Trade-In / Sell requests from Supabase
+ */
+export async function fetchTradeInRequestsFromDB(): Promise<TradeInRequest[]> {
+  try {
+    const { data, error } = await supabase
+      .from('trade_in_requests')
+      .select('*')
+      .order('created_at', { ascending: false });
 
     if (error) {
-      console.error('[Supabase] Repair submission error:', error);
+      console.error('[Supabase] Failed to fetch trade-in requests:', error);
+      return [];
+    }
+
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      brand: row.brand,
+      model_id: row.model_id,
+      model_name: row.model_name,
+      condition: row.condition,
+      warranty_seal_intact: Boolean(row.warranty_seal_intact),
+      has_extra_controller: Boolean(row.has_extra_controller),
+      cash_estimate: Number(row.cash_estimate) || 0,
+      store_credit_estimate: Number(row.store_credit_estimate) || 0,
+      customer_name: row.customer_name,
+      customer_phone: row.customer_phone,
+      customer_email: row.customer_email || undefined,
+      customer_upi: row.customer_upi || undefined,
+      pickup_address: row.pickup_address,
+      city: row.city || undefined,
+      pincode: row.pincode || undefined,
+      photos: Array.isArray(row.photos) ? row.photos : [],
+      status: row.status || 'Pending Pickup',
+      created_at: row.created_at,
+    }));
+  } catch (err) {
+    console.error('[Supabase] Error in fetchTradeInRequestsFromDB:', err);
+    return [];
+  }
+}
+
+/**
+ * Admin: Update Trade-In request status
+ */
+export async function updateTradeInStatusInDB(id: string, status: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('trade_in_requests')
+      .update({ status })
+      .eq('id', id);
+
+    if (error) {
+      console.error('[Supabase] Failed to update trade-in status:', error);
       return false;
     }
     return true;
   } catch (err) {
-    console.error('[Supabase] Failed to submit repair request:', err);
+    console.error('[Supabase] Error updating trade-in status:', err);
+    return false;
+  }
+}
+
+/**
+ * Admin: Delete Trade-In request
+ */
+export async function deleteTradeInRequestFromDB(id: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('trade_in_requests')
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      console.error('[Supabase] Failed to delete trade-in request:', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[Supabase] Error deleting trade-in request:', err);
+    return false;
+  }
+}
+
+/**
+ * Admin: Fetch all Repair requests from Supabase
+ */
+export async function fetchRepairRequestsFromDB(): Promise<RepairRequest[]> {
+  try {
+    const { data, error } = await supabase
+      .from('repair_requests')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('[Supabase] Failed to fetch repair requests:', error);
+      return [];
+    }
+
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      console_type: row.console_type,
+      issue_id: row.issue_id,
+      issue_title: row.issue_title,
+      estimated_cost: Number(row.estimated_cost) || 0,
+      customer_name: row.customer_name,
+      customer_phone: row.customer_phone,
+      customer_email: row.customer_email || undefined,
+      pickup_address: row.pickup_address,
+      city: row.city || undefined,
+      pincode: row.pincode || undefined,
+      photos: Array.isArray(row.photos) ? row.photos : [],
+      notes: row.notes || undefined,
+      status: row.status || 'Request Received',
+      created_at: row.created_at,
+    }));
+  } catch (err) {
+    console.error('[Supabase] Error in fetchRepairRequestsFromDB:', err);
+    return [];
+  }
+}
+
+/**
+ * Admin: Update Repair request status
+ */
+export async function updateRepairStatusInDB(id: string, status: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('repair_requests')
+      .update({ status })
+      .eq('id', id);
+
+    if (error) {
+      console.error('[Supabase] Failed to update repair status:', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[Supabase] Error updating repair status:', err);
+    return false;
+  }
+}
+
+/**
+ * Admin: Delete Repair request
+ */
+export async function deleteRepairRequestFromDB(id: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('repair_requests')
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      console.error('[Supabase] Failed to delete repair request:', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[Supabase] Error deleting repair request:', err);
     return false;
   }
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   ChevronRight,
   ShieldCheck,
@@ -15,10 +15,15 @@ import {
   Gift,
   ArrowRight,
   Info,
-  X
+  X,
+  UploadCloud,
+  Camera,
+  Image as ImageIcon,
+  AlertCircle,
+  Loader2
 } from 'lucide-react';
 import { Category, Platform, Product } from '../types/store';
-import { submitTradeInRequestToDB } from '../lib/supabase';
+import { submitTradeInRequestToDB, uploadRequestPhotos } from '../lib/supabase';
 
 interface SellConsolesPageProps {
   onNavigateHome: () => void;
@@ -90,6 +95,7 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
   const [formData, setFormData] = useState({
     fullName: '',
     phone: '',
+    email: '',
     upiId: '',
     city: '',
     address: '',
@@ -99,6 +105,14 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
     serialNumber: '',
     notes: ''
   });
+
+  // Product Photos State (Min 3, Max 5 with different angles)
+  const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
+  const [photoPreviews, setPhotoPreviews] = useState<string[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; percent: number } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // FAQ Accordion State
   const [openFaq, setOpenFaq] = useState<number | null>(null);
@@ -117,6 +131,48 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
   const baseCalculated = Math.round(currentModel.basePrice * conditionMultiplier);
   const totalCashEstimate = Math.max(3000, baseCalculated + sealBonus + controllerBonus + boxBonus + gamesBonus);
   const storeCreditEstimate = Math.round(totalCashEstimate * 1.1); // +10% store credit bonus
+
+  // Photo handlers
+  const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files) return;
+    const incomingFiles = Array.from(e.target.files);
+    
+    // Check maximum 5 pictures limit
+    const combinedFiles = [...selectedPhotos, ...incomingFiles].slice(0, 5);
+    if (selectedPhotos.length + incomingFiles.length > 5) {
+      setFormError('Maximum 5 product photos allowed.');
+    } else {
+      setFormError(null);
+    }
+
+    setSelectedPhotos(combinedFiles);
+
+    // Generate previews
+    const newPreviews = combinedFiles.map((file) => URL.createObjectURL(file));
+    setPhotoPreviews((prev) => {
+      prev.forEach((url) => URL.revokeObjectURL(url));
+      return newPreviews;
+    });
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleRemovePhoto = (index: number) => {
+    const updatedPhotos = selectedPhotos.filter((_, i) => i !== index);
+    setSelectedPhotos(updatedPhotos);
+
+    const oldUrl = photoPreviews[index];
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+    setPhotoPreviews((prev) => prev.filter((_, i) => i !== index));
+
+    if (updatedPhotos.length < 3) {
+      setFormError('Please keep at least 3 photos from different angles (Front, Back & Ports, Controller).');
+    } else {
+      setFormError(null);
+    }
+  };
 
   // WhatsApp prefilled message
   const conditionLabel =
@@ -137,29 +193,83 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
     `Please share the doorstep pickup and inspection details.`
   );
 
-  const handleBookingSubmit = (e: React.FormEvent) => {
+  const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newId = `DJN-SELL-${Math.floor(100000 + Math.random() * 900000)}`;
-    setBookingId(newId);
-    setBookingSuccess(true);
+    setFormError(null);
 
-    submitTradeInRequestToDB({
-      id: newId,
-      brand: selectedBrand,
-      modelId: currentModel.id,
-      modelName: currentModel.name,
-      condition: conditionLabel,
-      warrantySealIntact,
-      hasExtraController,
-      cashEstimate: totalCashEstimate,
-      storeCreditEstimate,
-      customerName: formData.fullName,
-      customerPhone: formData.phone,
-      customerUpi: formData.upiId,
-      pickupAddress: `${formData.address}, ${formData.city} - ${formData.pincode}`,
-    }).catch((err) => {
-      console.warn('[Supabase] Failed to persist trade-in request:', err);
-    });
+    // Validate phone number
+    const cleanPhone = formData.phone.replace(/\D/g, '');
+    if (cleanPhone.length < 10) {
+      setFormError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+
+    // Validate at least 3 photos
+    if (selectedPhotos.length < 3) {
+      setFormError('Please upload at least 3 photos from different angles (Front, Back/Ports with warranty seal, and Controller/Accessories).');
+      return;
+    }
+
+    if (selectedPhotos.length > 5) {
+      setFormError('Maximum limit is 5 photos. Please remove extra photos.');
+      return;
+    }
+
+    const newId = `DJN-SELL-${Math.floor(100000 + Math.random() * 900000)}`;
+    setIsUploading(true);
+
+    try {
+      // 1. Upload photos to 'sell and repair request' Supabase bucket
+      let uploadedPhotoUrls: string[] = [];
+      try {
+        uploadedPhotoUrls = await uploadRequestPhotos(
+          selectedPhotos,
+          'sell',
+          newId,
+          (progress) => setUploadProgress(progress)
+        );
+      } catch (uploadErr: any) {
+        console.warn('[Supabase Storage] Photo upload encountered an error:', uploadErr);
+        // If upload failed, show error message
+        setFormError(uploadErr.message || 'Failed to upload product photos. Please try again or contact support.');
+        setIsUploading(false);
+        return;
+      }
+
+      // 2. Persist to trade_in_requests table
+      const success = await submitTradeInRequestToDB({
+        id: newId,
+        brand: selectedBrand,
+        modelId: currentModel.id,
+        modelName: currentModel.name,
+        condition: conditionLabel,
+        warrantySealIntact,
+        hasExtraController,
+        cashEstimate: totalCashEstimate,
+        storeCreditEstimate,
+        customerName: formData.fullName,
+        customerPhone: formData.phone,
+        customerEmail: formData.email,
+        customerUpi: formData.upiId,
+        pickupAddress: formData.address,
+        city: formData.city,
+        pincode: formData.pincode,
+        photos: uploadedPhotoUrls,
+      });
+
+      if (success) {
+        setBookingId(newId);
+        setBookingSuccess(true);
+      } else {
+        setFormError('Could not save your sell request. Please check your network and try again.');
+      }
+    } catch (err: any) {
+      console.error('[Sell Form] Error submitting request:', err);
+      setFormError(err.message || 'An unexpected error occurred. Please try again.');
+    } finally {
+      setIsUploading(false);
+      setUploadProgress(null);
+    }
   };
 
   const faqs = [
@@ -636,7 +746,7 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
       {/* Free Doorstep Pickup Modal */}
       {isBookingOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#111827] rounded-3xl border border-[#e5e7eb] dark:border-[#1e293b] w-full max-w-lg p-6 sm:p-8 shadow-2xl relative animate-in zoom-in-95 duration-200">
+          <div className="bg-white dark:bg-[#111827] rounded-3xl border border-[#e5e7eb] dark:border-[#1e293b] w-full max-w-xl max-h-[92vh] overflow-y-auto p-5 sm:p-7 shadow-2xl relative animate-in zoom-in-95 duration-200">
             
             {!bookingSuccess ? (
               <>
@@ -657,7 +767,14 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                   </button>
                 </div>
 
-                <form onSubmit={handleBookingSubmit} className="space-y-3.5 text-xs">
+                {formError && (
+                  <div className="mb-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-xs flex items-start gap-2.5">
+                    <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">{formError}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleBookingSubmit} className="space-y-4 text-xs">
                   <div>
                     <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
                       Full Name *
@@ -672,7 +789,7 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
                         WhatsApp Number *
@@ -688,17 +805,31 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                     </div>
                     <div>
                       <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
-                        UPI ID for Instant Payment *
+                        Email Address *
                       </label>
                       <input
-                        type="text"
+                        type="email"
                         required
-                        placeholder="e.g. yourname@okhdfcbank"
-                        value={formData.upiId}
-                        onChange={(e) => setFormData({ ...formData, upiId: e.target.value })}
+                        placeholder="e.g. rahul@example.com"
+                        value={formData.email}
+                        onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
+                      UPI ID for Instant Payment *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. yourname@okhdfcbank / 9876543210@paytm"
+                      value={formData.upiId}
+                      onChange={(e) => setFormData({ ...formData, upiId: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
+                    />
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -709,7 +840,7 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                       <input
                         type="text"
                         required
-                        placeholder="e.g. Coimbatore / Bengaluru"
+                        placeholder="e.g. Mumbai / Coimbatore / Bengaluru"
                         value={formData.city}
                         onChange={(e) => setFormData({ ...formData, city: e.target.value })}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
@@ -723,7 +854,7 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                         type="text"
                         required
                         maxLength={6}
-                        placeholder="641001"
+                        placeholder="400013"
                         value={formData.pincode}
                         onChange={(e) => setFormData({ ...formData, pincode: e.target.value })}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
@@ -743,6 +874,101 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                       onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                       className="w-full px-3.5 py-2 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
                     />
+                  </div>
+
+                  {/* Product Photos Upload Section (Min 3, Max 5 with different angles) */}
+                  <div className="p-4 rounded-2xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200/70 dark:border-blue-900/40 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Camera className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                          <label className="font-bold text-[#111827] dark:text-white text-xs">
+                            Upload Product Photos (At least 3 photos required) *
+                          </label>
+                        </div>
+                        <p className="text-[11px] text-[#6b7280] dark:text-gray-400 mt-0.5">
+                          Please capture at least 3 photos from different angles (Max 5 photos).
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            selectedPhotos.length >= 3 && selectedPhotos.length <= 5
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                          }`}
+                        >
+                          {selectedPhotos.length} / 5 photos {selectedPhotos.length >= 3 ? '✓' : '(Min 3)'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Angle Guidance Suggestions */}
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      <span className="px-2 py-0.5 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300">
+                        📐 Angle 1: Front view
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300">
+                        📐 Angle 2: Back ports & warranty seal
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300">
+                        📐 Angle 3: Controller & accessories
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300">
+                        📐 Angle 4-5: Side / Screen
+                      </span>
+                    </div>
+
+                    {/* Hidden file input */}
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      onChange={handlePhotoSelect}
+                      className="hidden"
+                    />
+
+                    {/* Photo Previews Grid */}
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 pt-1">
+                      {photoPreviews.map((url, idx) => (
+                        <div
+                          key={idx}
+                          className="relative group aspect-square rounded-xl overflow-hidden border-2 border-blue-500/50 dark:border-blue-400/50 bg-gray-100 dark:bg-gray-800 shadow-xs"
+                        >
+                          <img
+                            src={url}
+                            alt={`Console Angle ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-1 text-[9px] text-white font-semibold text-center truncate">
+                            Angle {idx + 1}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePhoto(idx)}
+                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center opacity-90 hover:opacity-100 transition-opacity cursor-pointer shadow-sm"
+                            title="Remove photo"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+
+                      {/* Add photo button if < 5 */}
+                      {selectedPhotos.length < 5 && (
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="aspect-square rounded-xl border-2 border-dashed border-blue-400 dark:border-blue-600/70 hover:border-blue-600 dark:hover:border-blue-400 bg-white/70 dark:bg-[#161f30]/60 hover:bg-blue-50/50 dark:hover:bg-blue-950/40 flex flex-col items-center justify-center gap-1 text-blue-600 dark:text-blue-400 transition-all cursor-pointer p-1"
+                        >
+                          <UploadCloud className="w-5 h-5" />
+                          <span className="text-[10px] font-bold">
+                            {selectedPhotos.length === 0 ? 'Upload Photos' : 'Add Angle'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -800,13 +1026,42 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                     </div>
                   </div>
 
+                  {/* Upload progress message */}
+                  {isUploading && uploadProgress && (
+                    <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-xs text-blue-700 dark:text-blue-300 space-y-1.5">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span className="flex items-center gap-2">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Uploading photo {uploadProgress.current} of {uploadProgress.total}...
+                        </span>
+                        <span>{uploadProgress.percent}%</span>
+                      </div>
+                      <div className="w-full bg-blue-200 dark:bg-blue-900 rounded-full h-1.5 overflow-hidden">
+                        <div
+                          className="bg-blue-600 h-1.5 rounded-full transition-all duration-300"
+                          style={{ width: `${uploadProgress.percent}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   <div className="pt-2">
                     <button
                       type="submit"
-                      className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-4 rounded-xl text-sm transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
+                      disabled={isUploading}
+                      className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 text-white font-bold py-3.5 px-4 rounded-xl text-sm transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
                     >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Confirm Pickup & Lock Quote (₹{totalCashEstimate.toLocaleString('en-IN')})</span>
+                      {isUploading ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Uploading Photos & Booking Pickup...</span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Confirm Pickup & Lock Quote (₹{totalCashEstimate.toLocaleString('en-IN')})</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </form>
@@ -828,6 +1083,9 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                 <div className="p-4 rounded-2xl bg-[#f8f9fa] dark:bg-[#161f30] border border-[#eaedf0] dark:border-[#2d3748] text-xs text-left space-y-2">
                   <p className="text-[#374151] dark:text-gray-300">
                     • Our logistics team will call / WhatsApp you at <strong>{formData.phone}</strong> shortly to confirm the pickup slot.
+                  </p>
+                  <p className="text-[#374151] dark:text-gray-300">
+                    • Confirmation details and tracking receipt sent to <strong>{formData.email}</strong>.
                   </p>
                   <p className="text-[#374151] dark:text-gray-300">
                     • Please keep the console, power cable, HDMI cord, and controller in a safe box.

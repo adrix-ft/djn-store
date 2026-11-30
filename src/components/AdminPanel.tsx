@@ -23,6 +23,14 @@ import {
   fetchAllUsers,
   updateUserRole,
   assignUserRoleByEmail,
+  TradeInRequest,
+  RepairRequest,
+  fetchTradeInRequestsFromDB,
+  updateTradeInStatusInDB,
+  deleteTradeInRequestFromDB,
+  fetchRepairRequestsFromDB,
+  updateRepairStatusInDB,
+  deleteRepairRequestFromDB,
 } from '../lib/supabase';
 import { AdminAnalytics } from './AdminAnalytics';
 import {
@@ -79,6 +87,10 @@ import {
   Power,
   AlertTriangle,
   Calendar,
+  ArrowLeftRight,
+  Maximize2,
+  MapPin,
+  Camera,
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -94,7 +106,15 @@ interface AdminPanelProps {
   authUser?: AuthUser | null;
 }
 
-type AdminTab = 'analytics' | 'products' | 'orders' | 'content' | 'backup' | 'security';
+type AdminTab =
+  | 'analytics'
+  | 'products'
+  | 'orders'
+  | 'trade_ins'
+  | 'repairs'
+  | 'content'
+  | 'backup'
+  | 'security';
 
 type ProductNavTab =
   | 'all'
@@ -206,6 +226,139 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [featuresText, setFeaturesText] = useState('');
   const [inTheBoxText, setInTheBoxText] = useState('');
 
+
+  // Trade-In / Sell Requests State
+  const [tradeInRequests, setTradeInRequests] = useState<TradeInRequest[]>([]);
+  const [isLoadingTradeIns, setIsLoadingTradeIns] = useState(false);
+  const [tradeInSearch, setTradeInSearch] = useState('');
+  const [tradeInStatusFilter, setTradeInStatusFilter] = useState<string>('all');
+
+  // Repair Requests State
+  const [repairRequests, setRepairRequests] = useState<RepairRequest[]>([]);
+  const [isLoadingRepairs, setIsLoadingRepairs] = useState(false);
+  const [repairSearch, setRepairSearch] = useState('');
+  const [repairStatusFilter, setRepairStatusFilter] = useState<string>('all');
+
+  // Image Lightbox Modal State
+  const [lightboxImage, setLightboxImage] = useState<{
+    isOpen: boolean;
+    images: string[];
+    currentIndex: number;
+    title: string;
+  }>({
+    isOpen: false,
+    images: [],
+    currentIndex: 0,
+    title: '',
+  });
+
+  const loadTradeIns = async () => {
+    setIsLoadingTradeIns(true);
+    try {
+      const data = await fetchTradeInRequestsFromDB();
+      setTradeInRequests(data);
+    } catch (err) {
+      console.error('[Admin] Error loading trade-ins:', err);
+    } finally {
+      setIsLoadingTradeIns(false);
+    }
+  };
+
+  const loadRepairs = async () => {
+    setIsLoadingRepairs(true);
+    try {
+      const data = await fetchRepairRequestsFromDB();
+      setRepairRequests(data);
+    } catch (err) {
+      console.error('[Admin] Error loading repairs:', err);
+    } finally {
+      setIsLoadingRepairs(false);
+    }
+  };
+
+  useEffect(() => {
+    loadTradeIns();
+    loadRepairs();
+  }, []);
+
+  const handleUpdateTradeInStatus = async (id: string, newStatus: string) => {
+    const ok = await updateTradeInStatusInDB(id, newStatus);
+    if (ok) {
+      setTradeInRequests((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, status: newStatus as any } : it))
+      );
+      showToast(`Trade-in status updated to ${newStatus}`);
+    } else {
+      showToast('Failed to update status');
+    }
+  };
+
+  const handleDeleteTradeIn = async (id: string) => {
+    if (!window.confirm(`Are you sure you want to delete trade-in request ${id}?`)) return;
+    const ok = await deleteTradeInRequestFromDB(id);
+    if (ok) {
+      setTradeInRequests((prev) => prev.filter((it) => it.id !== id));
+      showToast(`Trade-in request ${id} deleted`);
+    } else {
+      showToast('Failed to delete request');
+    }
+  };
+
+  const handleUpdateRepairStatus = async (id: string, newStatus: string) => {
+    const ok = await updateRepairStatusInDB(id, newStatus);
+    if (ok) {
+      setRepairRequests((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, status: newStatus as any } : it))
+      );
+      showToast(`Repair status updated to ${newStatus}`);
+    } else {
+      showToast('Failed to update status');
+    }
+  };
+
+  const handleDeleteRepair = async (id: string) => {
+    if (!window.confirm(`Are you sure you want to delete repair request ${id}?`)) return;
+    const ok = await deleteRepairRequestFromDB(id);
+    if (ok) {
+      setRepairRequests((prev) => prev.filter((it) => it.id !== id));
+      showToast(`Repair request ${id} deleted`);
+    } else {
+      showToast('Failed to delete request');
+    }
+  };
+
+  const filteredTradeIns = useMemo(() => {
+    return tradeInRequests.filter((item) => {
+      const matchesFilter = tradeInStatusFilter === 'all' || item.status === tradeInStatusFilter;
+      const q = tradeInSearch.toLowerCase().trim();
+      if (!q) return matchesFilter;
+      const matchesSearch =
+        item.id.toLowerCase().includes(q) ||
+        item.customer_name.toLowerCase().includes(q) ||
+        item.customer_phone.toLowerCase().includes(q) ||
+        (item.customer_email && item.customer_email.toLowerCase().includes(q)) ||
+        item.model_name.toLowerCase().includes(q) ||
+        (item.city && item.city.toLowerCase().includes(q));
+      return matchesFilter && matchesSearch;
+    });
+  }, [tradeInRequests, tradeInSearch, tradeInStatusFilter]);
+
+  const filteredRepairs = useMemo(() => {
+    return repairRequests.filter((item) => {
+      const matchesFilter = repairStatusFilter === 'all' || item.status === repairStatusFilter;
+      const q = repairSearch.toLowerCase().trim();
+      if (!q) return matchesFilter;
+      const matchesSearch =
+        item.id.toLowerCase().includes(q) ||
+        item.customer_name.toLowerCase().includes(q) ||
+        item.customer_phone.toLowerCase().includes(q) ||
+        (item.customer_email && item.customer_email.toLowerCase().includes(q)) ||
+        item.console_type.toLowerCase().includes(q) ||
+        item.issue_title.toLowerCase().includes(q) ||
+        (item.city && item.city.toLowerCase().includes(q));
+      return matchesFilter && matchesSearch;
+    });
+  }, [repairRequests, repairSearch, repairStatusFilter]);
 
   // User Accounts & Role Management State
   const [usersList, setUsersList] = useState<UserRoleRecord[]>([]);
@@ -760,6 +913,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             { id: 'analytics' as AdminTab, label: 'Analytics', count: null, icon: TrendingUp },
             { id: 'products' as AdminTab, label: 'Catalog', count: products.length, icon: Package },
             { id: 'orders' as AdminTab, label: 'Orders', count: orders.length, icon: ShoppingBag },
+            { id: 'trade_ins' as AdminTab, label: 'Sell Requests', count: tradeInRequests.length, icon: ArrowLeftRight },
+            { id: 'repairs' as AdminTab, label: 'Repairs', count: repairRequests.length, icon: Wrench },
             { id: 'content' as AdminTab, label: 'Banners', count: null, icon: Settings },
             { id: 'backup' as AdminTab, label: 'Backup', count: null, icon: Database },
             ...(isSuperAdmin
@@ -816,6 +971,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               { id: 'analytics' as AdminTab, label: 'Analytics & Insights', shortLabel: 'Analytics', count: null, icon: TrendingUp },
               { id: 'products' as AdminTab, label: 'Product Catalog', shortLabel: 'Catalog', count: products.length, icon: Package },
               { id: 'orders' as AdminTab, label: 'Customer Orders', shortLabel: 'Orders', count: orders.length, icon: ShoppingBag },
+              { id: 'trade_ins' as AdminTab, label: 'Sell & Trade-In', shortLabel: 'Sell Requests', count: tradeInRequests.length, icon: ArrowLeftRight },
+              { id: 'repairs' as AdminTab, label: 'Console Repairs', shortLabel: 'Repairs', count: repairRequests.length, icon: Wrench },
               { id: 'content' as AdminTab, label: 'Banners & Marketing', shortLabel: 'Marketing', count: null, icon: Settings },
               { id: 'backup' as AdminTab, label: 'Backup & Restore', shortLabel: 'Backup', count: null, icon: Database },
               ...(isSuperAdmin
@@ -1589,6 +1746,698 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB: SELL & TRADE-IN REQUESTS WITH PRODUCT PHOTO PREVIEWS */}
+        {/* ========================================================================= */}
+        {activeTab === 'trade_ins' && (
+          <div className="space-y-4">
+            {/* Header & Filter Toolbar */}
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-gray-200/80 dark:border-gray-800 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+              <div className="flex flex-1 flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[240px]">
+                  <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-gray-400" />
+                  <input
+                    type="text"
+                    value={tradeInSearch}
+                    onChange={(e) => setTradeInSearch(e.target.value)}
+                    placeholder="Search by ID, customer name, phone, email, console model, city..."
+                    className="w-full pl-10 pr-4 py-2 rounded-xl text-xs bg-gray-50 dark:bg-[#1a2333] border border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <select
+                  value={tradeInStatusFilter}
+                  onChange={(e) => setTradeInStatusFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl text-xs bg-gray-50 dark:bg-[#1a2333] border border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                >
+                  <option value="all">All Request Statuses</option>
+                  <option value="Pending Pickup">Pending Pickup</option>
+                  <option value="Inspected">Inspected</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Cancelled">Cancelled</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={loadTradeIns}
+                  disabled={isLoadingTradeIns}
+                  className="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Refresh trade-in requests"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingTradeIns ? 'animate-spin text-blue-600' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Stat Summary Bar */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-gray-200/80 dark:border-gray-800">
+                <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400">Total Sell Requests</span>
+                <p className="text-xl font-bold text-gray-900 dark:text-white mt-0.5">{tradeInRequests.length}</p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40">
+                <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">Pending Pickup</span>
+                <p className="text-xl font-bold text-amber-900 dark:text-amber-300 mt-0.5">
+                  {tradeInRequests.filter((r) => r.status === 'Pending Pickup').length}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/40">
+                <span className="text-[11px] font-medium text-blue-700 dark:text-blue-400">Inspected / Testing</span>
+                <p className="text-xl font-bold text-blue-900 dark:text-blue-300 mt-0.5">
+                  {tradeInRequests.filter((r) => r.status === 'Inspected').length}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900/40">
+                <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">Completed & Paid</span>
+                <p className="text-xl font-bold text-emerald-900 dark:text-emerald-300 mt-0.5">
+                  {tradeInRequests.filter((r) => r.status === 'Completed').length}
+                </p>
+              </div>
+            </div>
+
+            {/* Sell Requests List */}
+            {isLoadingTradeIns ? (
+              <div className="p-12 text-center bg-white dark:bg-[#111827] rounded-2xl border border-gray-200/80 dark:border-gray-800">
+                <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto mb-2" />
+                <p className="text-sm font-semibold text-gray-700 dark:text-gray-300">Loading Sell / Trade-in requests...</p>
+              </div>
+            ) : filteredTradeIns.length === 0 ? (
+              <div className="p-12 text-center bg-white dark:bg-[#111827] rounded-2xl border border-gray-200/80 dark:border-gray-800 space-y-2">
+                <div className="w-12 h-12 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+                  <ArrowLeftRight className="w-6 h-6" />
+                </div>
+                <h4 className="text-sm font-bold text-gray-900 dark:text-white">No Sell Requests Found</h4>
+                <p className="text-xs text-gray-500 dark:text-gray-400 max-w-sm mx-auto">
+                  {tradeInSearch || tradeInStatusFilter !== 'all'
+                    ? 'No requests match your current search and status filters.'
+                    : 'Customer console buyback and trade-in requests will appear here with uploaded angle photos.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredTradeIns.map((trade) => {
+                  const cleanPhone = (trade.customer_phone || '').replace(/\D/g, '');
+                  const waUrl = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(
+                    `Hi ${trade.customer_name}! Regarding your console sell request (${trade.id}) for ${trade.model_name} at DJN Tech.`
+                  )}`;
+
+                  return (
+                    <div
+                      key={trade.id}
+                      className="p-5 rounded-2xl bg-white dark:bg-[#111827] border border-gray-200/80 dark:border-gray-800 shadow-xs hover:border-gray-300 dark:hover:border-gray-700 transition-all space-y-4"
+                    >
+                      {/* Request Header */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100 dark:border-gray-800">
+                        <div className="flex items-center gap-3">
+                          <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-mono text-xs font-bold">
+                            {trade.id}
+                          </span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400">
+                            {trade.created_at
+                              ? new Date(trade.created_at).toLocaleString('en-IN', {
+                                  day: 'numeric',
+                                  month: 'short',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })
+                              : 'Recently'}
+                          </span>
+                        </div>
+
+                        {/* Status Dropdown */}
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={trade.status}
+                            onChange={(e) => handleUpdateTradeInStatus(trade.id, e.target.value)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                              trade.status === 'Completed'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                                : trade.status === 'Inspected'
+                                ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+                                : trade.status === 'Cancelled'
+                                ? 'bg-red-50 dark:bg-red-950/50 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300'
+                                : 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            <option value="Pending Pickup">Pending Pickup</option>
+                            <option value="Inspected">Inspected / In Testing</option>
+                            <option value="Completed">Completed & Paid</option>
+                            <option value="Cancelled">Cancelled</option>
+                          </select>
+
+                          <button
+                            onClick={() => handleDeleteTradeIn(trade.id)}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                            title="Delete request record"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Request Body Grid */}
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 text-xs">
+                        {/* 1. Customer Details & Address (4 cols) */}
+                        <div className="md:col-span-4 p-4 rounded-xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2.5">
+                          <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">
+                            Customer Details & Pickup Address
+                          </span>
+                          <div>
+                            <p className="font-bold text-gray-900 dark:text-white text-sm">
+                              {trade.customer_name}
+                            </p>
+                          </div>
+
+                          <div className="space-y-1.5 text-gray-600 dark:text-gray-300">
+                            <div className="flex items-center gap-2">
+                              <Phone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                              <span className="font-medium">{trade.customer_phone}</span>
+                              <a
+                                href={`tel:${trade.customer_phone}`}
+                                className="text-[11px] text-blue-600 hover:underline ml-auto"
+                              >
+                                Call
+                              </a>
+                            </div>
+
+                            {trade.customer_email && (
+                              <div className="flex items-center gap-2">
+                                <Mail className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span className="truncate">{trade.customer_email}</span>
+                                <a
+                                  href={`mailto:${trade.customer_email}`}
+                                  className="text-[11px] text-blue-600 hover:underline ml-auto"
+                                >
+                                  Email
+                                </a>
+                              </div>
+                            )}
+
+                            <div className="flex items-start gap-2 pt-1 border-t border-gray-200/50 dark:border-gray-700/50">
+                              <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                              <div className="flex-1">
+                                <p className="leading-relaxed">
+                                  {trade.pickup_address}
+                                  {trade.city ? `, ${trade.city}` : ''}
+                                  {trade.pincode ? ` - ${trade.pincode}` : ''}
+                                </p>
+                                <a
+                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                                    `${trade.pickup_address} ${trade.city || ''} ${trade.pincode || ''}`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] text-blue-600 hover:underline flex items-center gap-1 mt-0.5"
+                                >
+                                  <span>View on Maps</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              </div>
+                            </div>
+
+                            {trade.customer_upi && (
+                              <div className="pt-1.5 border-t border-gray-200/50 dark:border-gray-700/50 flex items-center justify-between">
+                                <span className="text-[11px] text-gray-500">Payout UPI:</span>
+                                <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                  {trade.customer_upi}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* 2. Console Details & Valuation (4 cols) */}
+                        <div className="md:col-span-4 p-4 rounded-xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2.5">
+                          <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">
+                            Console Details & Valuation
+                          </span>
+                          <div>
+                            <p className="font-bold text-gray-900 dark:text-white text-sm">
+                              {trade.model_name}
+                            </p>
+                            <span className="text-[11px] text-blue-600 font-semibold uppercase">
+                              Brand: {trade.brand}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1 text-gray-600 dark:text-gray-300">
+                            <p>
+                              <strong>Condition:</strong> {trade.condition}
+                            </p>
+                            <p>
+                              <strong>Warranty Seal:</strong>{' '}
+                              <span className={trade.warranty_seal_intact ? 'text-emerald-600' : 'text-amber-600'}>
+                                {trade.warranty_seal_intact ? 'Intact (Never opened)' : 'Opened / Damaged (-₹1,000)'}
+                              </span>
+                            </p>
+                            <p>
+                              <strong>Extra Controller:</strong>{' '}
+                              {trade.has_extra_controller ? 'Yes (+₹2,200)' : 'No'}
+                            </p>
+                          </div>
+
+                          <div className="pt-2 border-t border-gray-200/50 dark:border-gray-700/50 flex items-center justify-between">
+                            <div>
+                              <span className="text-[10px] text-gray-500">Cash Quote</span>
+                              <p className="text-base font-extrabold text-emerald-600 dark:text-emerald-400">
+                                ₹{trade.cash_estimate.toLocaleString('en-IN')}
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <span className="text-[10px] text-gray-500">Store Credit</span>
+                              <p className="text-base font-extrabold text-blue-600 dark:text-blue-400">
+                                ₹{trade.store_credit_estimate.toLocaleString('en-IN')}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 3. Uploaded Product Photos Preview (4 cols) */}
+                        <div className="md:col-span-4 p-4 rounded-xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2.5 flex flex-col justify-between">
+                          <div>
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider flex items-center gap-1.5">
+                                <Camera className="w-3.5 h-3.5 text-blue-600" />
+                                Product Photos ({trade.photos?.length || 0})
+                              </span>
+                              {trade.photos && trade.photos.length > 0 && (
+                                <span className="text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline"
+                                  onClick={() =>
+                                    setLightboxImage({
+                                      isOpen: true,
+                                      images: trade.photos || [],
+                                      currentIndex: 0,
+                                      title: `${trade.customer_name} - ${trade.model_name}`,
+                                    })
+                                  }
+                                >
+                                  View all
+                                </span>
+                              )}
+                            </div>
+
+                            {trade.photos && trade.photos.length > 0 ? (
+                              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                                {trade.photos.map((photoUrl, pIdx) => (
+                                  <div
+                                    key={pIdx}
+                                    onClick={() =>
+                                      setLightboxImage({
+                                        isOpen: true,
+                                        images: trade.photos || [],
+                                        currentIndex: pIdx,
+                                        title: `${trade.customer_name} - ${trade.model_name} (Angle ${pIdx + 1})`,
+                                      })
+                                    }
+                                    className="group relative aspect-square rounded-xl overflow-hidden bg-gray-200 dark:bg-gray-700 cursor-pointer border border-gray-200 dark:border-gray-700 shadow-2xs hover:shadow-md transition-all"
+                                    title="Click to preview full-screen"
+                                  >
+                                    <img
+                                      src={photoUrl}
+                                      alt={`Angle ${pIdx + 1}`}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                    />
+                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                      <Maximize2 className="w-4 h-4 drop-shadow" />
+                                    </div>
+                                    <span className="absolute bottom-0 inset-x-0 bg-black/60 text-white text-[9px] text-center font-bold py-0.5">
+                                      Angle {pIdx + 1}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="p-4 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-center text-gray-400 space-y-1">
+                                <Camera className="w-5 h-5 mx-auto opacity-50" />
+                                <p className="text-[11px]">No photos uploaded</p>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Quick WhatsApp Action Button */}
+                          <div className="pt-2">
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              <span>WhatsApp Customer</span>
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB: CONSOLE REPAIRS WITH PRODUCT / FAULT PHOTO PREVIEWS */}
+        {/* ========================================================================= */}
+        {activeTab === 'repairs' && (
+          <div className="space-y-4">
+            {/* Header & Filter Toolbar */}
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-gray-200/80 dark:border-gray-800 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+              <div className="flex flex-1 flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[240px]">
+                  <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-gray-400" />
+                  <input
+                    type="text"
+                    value={repairSearch}
+                    onChange={(e) => setRepairSearch(e.target.value)}
+                    placeholder="Search by Job ID, customer, phone, issue, console type, city..."
+                    className="w-full pl-10 pr-4 py-2 rounded-xl text-xs bg-gray-50 dark:bg-[#1a2333] border border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <select
+                  value={repairStatusFilter}
+                  onChange={(e) => setRepairStatusFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl text-xs bg-gray-50 dark:bg-[#1a2333] border border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                >
+                  <option value="all">All Repair Statuses</option>
+                  <option value="Request Received">Request Received</option>
+                  <option value="In Repair">In Repair</option>
+                  <option value="Tested">Tested & QA Passed</option>
+                  <option value="Delivered">Delivered</option>
+                  <option value="Cancelled">Cancelled</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={loadRepairs}
+                  disabled={isLoadingRepairs}
+                  className="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Refresh repair jobs"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingRepairs ? 'animate-spin text-blue-600' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Stat Summary Bar */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-gray-200/80 dark:border-gray-800">
+                <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400">Total Repair Jobs</span>
+                <p className="text-xl font-bold text-gray-900 dark:text-white mt-0.5">{repairRequests.length}</p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40">
+                <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">Requests Received</span>
+                <p className="text-xl font-bold text-amber-900 dark:text-amber-300 mt-0.5">
+                  {repairRequests.filter((r) => r.status === 'Request Received').length}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/40">
+                <span className="text-[11px] font-medium text-blue-700 dark:text-blue-400">In Bench Repair</span>
+                <p className="text-xl font-bold text-blue-900 dark:text-blue-300 mt-0.5">
+                  {repairRequests.filter((r) => r.status === 'In Repair').length}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900/40">
+                <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">Delivered & Closed</span>
+                <p className="text-xl font-bold text-emerald-900 dark:text-emerald-300 mt-0.5">
+                  {repairRequests.filter((r) => r.status === 'Delivered').length}
+                </p>
+              </div>
+            </div>
+
+            {/* Repairs List */}
+            {isLoadingRepairs ? (
+              <div className="p-12 text-center bg-white dark:bg-[#111827] rounded-2xl border border-gray-200/80 dark:border-gray-800">
+                <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto mb-2" />
+                <p className="text-sm font-semibold text-gray-700 dark:text-gray-300">Loading console repair jobs...</p>
+              </div>
+            ) : filteredRepairs.length === 0 ? (
+              <div className="p-12 text-center bg-white dark:bg-[#111827] rounded-2xl border border-gray-200/80 dark:border-gray-800 space-y-2">
+                <div className="w-12 h-12 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+                  <Wrench className="w-6 h-6" />
+                </div>
+                <h4 className="text-sm font-bold text-gray-900 dark:text-white">No Repair Requests Found</h4>
+                <p className="text-xs text-gray-500 dark:text-gray-400 max-w-sm mx-auto">
+                  {repairSearch || repairStatusFilter !== 'all'
+                    ? 'No repair requests match your active filters.'
+                    : 'Customer console and controller repair booking requests will appear here with uploaded angle photos.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredRepairs.map((repair) => {
+                  const cleanPhone = (repair.customer_phone || '').replace(/\D/g, '');
+                  const waUrl = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(
+                    `Hi ${repair.customer_name}! Regarding your console repair job (${repair.id}) for ${repair.console_type} - ${repair.issue_title} at DJN Tech.`
+                  )}`;
+
+                  return (
+                    <div
+                      key={repair.id}
+                      className="p-5 rounded-2xl bg-white dark:bg-[#111827] border border-gray-200/80 dark:border-gray-800 shadow-xs hover:border-gray-300 dark:hover:border-gray-700 transition-all space-y-4"
+                    >
+                      {/* Job Header */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100 dark:border-gray-800">
+                        <div className="flex items-center gap-3">
+                          <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-mono text-xs font-bold">
+                            {repair.id}
+                          </span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400">
+                            {repair.created_at
+                              ? new Date(repair.created_at).toLocaleString('en-IN', {
+                                  day: 'numeric',
+                                  month: 'short',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })
+                              : 'Recently'}
+                          </span>
+                        </div>
+
+                        {/* Status Dropdown */}
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={repair.status}
+                            onChange={(e) => handleUpdateRepairStatus(repair.id, e.target.value)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                              repair.status === 'Delivered'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                                : repair.status === 'In Repair'
+                                ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+                                : repair.status === 'Tested'
+                                ? 'bg-purple-50 dark:bg-purple-950/50 border-purple-300 dark:border-purple-800 text-purple-700 dark:text-purple-300'
+                                : repair.status === 'Cancelled'
+                                ? 'bg-red-50 dark:bg-red-950/50 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300'
+                                : 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            <option value="Request Received">Request Received</option>
+                            <option value="In Repair">In Repair (Bench)</option>
+                            <option value="Tested">Tested & QA Passed</option>
+                            <option value="Delivered">Delivered & Closed</option>
+                            <option value="Cancelled">Cancelled</option>
+                          </select>
+
+                          <button
+                            onClick={() => handleDeleteRepair(repair.id)}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                            title="Delete repair job"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Job Body Grid */}
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 text-xs">
+                        {/* 1. Customer Details & Address (4 cols) */}
+                        <div className="md:col-span-4 p-4 rounded-xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2.5">
+                          <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">
+                            Customer & Pickup Address
+                          </span>
+                          <div>
+                            <p className="font-bold text-gray-900 dark:text-white text-sm">
+                              {repair.customer_name}
+                            </p>
+                          </div>
+
+                          <div className="space-y-1.5 text-gray-600 dark:text-gray-300">
+                            <div className="flex items-center gap-2">
+                              <Phone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                              <span className="font-medium">{repair.customer_phone}</span>
+                              <a
+                                href={`tel:${repair.customer_phone}`}
+                                className="text-[11px] text-blue-600 hover:underline ml-auto"
+                              >
+                                Call
+                              </a>
+                            </div>
+
+                            {repair.customer_email && (
+                              <div className="flex items-center gap-2">
+                                <Mail className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span className="truncate">{repair.customer_email}</span>
+                                <a
+                                  href={`mailto:${repair.customer_email}`}
+                                  className="text-[11px] text-blue-600 hover:underline ml-auto"
+                                >
+                                  Email
+                                </a>
+                              </div>
+                            )}
+
+                            <div className="flex items-start gap-2 pt-1 border-t border-gray-200/50 dark:border-gray-700/50">
+                              <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                              <div className="flex-1">
+                                <p className="leading-relaxed">
+                                  {repair.pickup_address}
+                                  {repair.city ? `, ${repair.city}` : ''}
+                                  {repair.pincode ? ` - ${repair.pincode}` : ''}
+                                </p>
+                                <a
+                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                                    `${repair.pickup_address} ${repair.city || ''} ${repair.pincode || ''}`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] text-blue-600 hover:underline flex items-center gap-1 mt-0.5"
+                                >
+                                  <span>View on Maps</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 2. Device & Fault Details (4 cols) */}
+                        <div className="md:col-span-4 p-4 rounded-xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2.5">
+                          <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">
+                            Hardware & Issue Details
+                          </span>
+                          <div>
+                            <p className="font-bold text-gray-900 dark:text-white text-sm">
+                              {repair.console_type}
+                            </p>
+                            <span className="text-[11px] text-blue-600 font-semibold">
+                              {repair.issue_title}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1 text-gray-600 dark:text-gray-300">
+                            {repair.notes && (
+                              <p className="p-2 rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200/60 dark:border-gray-800 leading-relaxed text-[11px]">
+                                {repair.notes}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="pt-2 border-t border-gray-200/50 dark:border-gray-700/50 flex items-center justify-between">
+                            <div>
+                              <span className="text-[10px] text-gray-500">Estimated Cost</span>
+                              <p className="text-base font-extrabold text-blue-600 dark:text-blue-400">
+                                ₹{repair.estimated_cost.toLocaleString('en-IN')}
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full font-bold">
+                                90-Day Warranty
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 3. Uploaded Photos Preview (4 cols) */}
+                        <div className="md:col-span-4 p-4 rounded-xl bg-gray-50/70 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-2.5 flex flex-col justify-between">
+                          <div>
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider flex items-center gap-1.5">
+                                <Camera className="w-3.5 h-3.5 text-blue-600" />
+                                Fault & Device Photos ({repair.photos?.length || 0})
+                              </span>
+                              {repair.photos && repair.photos.length > 0 && (
+                                <span className="text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline"
+                                  onClick={() =>
+                                    setLightboxImage({
+                                      isOpen: true,
+                                      images: repair.photos || [],
+                                      currentIndex: 0,
+                                      title: `${repair.customer_name} - ${repair.console_type}`,
+                                    })
+                                  }
+                                >
+                                  View all
+                                </span>
+                              )}
+                            </div>
+
+                            {repair.photos && repair.photos.length > 0 ? (
+                              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                                {repair.photos.map((photoUrl, pIdx) => (
+                                  <div
+                                    key={pIdx}
+                                    onClick={() =>
+                                      setLightboxImage({
+                                        isOpen: true,
+                                        images: repair.photos || [],
+                                        currentIndex: pIdx,
+                                        title: `${repair.customer_name} - ${repair.console_type} (Angle ${pIdx + 1})`,
+                                      })
+                                    }
+                                    className="group relative aspect-square rounded-xl overflow-hidden bg-gray-200 dark:bg-gray-700 cursor-pointer border border-gray-200 dark:border-gray-700 shadow-2xs hover:shadow-md transition-all"
+                                    title="Click to preview full-screen"
+                                  >
+                                    <img
+                                      src={photoUrl}
+                                      alt={`Angle ${pIdx + 1}`}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                    />
+                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                      <Maximize2 className="w-4 h-4 drop-shadow" />
+                                    </div>
+                                    <span className="absolute bottom-0 inset-x-0 bg-black/60 text-white text-[9px] text-center font-bold py-0.5">
+                                      Angle {pIdx + 1}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="p-4 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-center text-gray-400 space-y-1">
+                                <Camera className="w-5 h-5 mx-auto opacity-50" />
+                                <p className="text-[11px]">No photos uploaded</p>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Quick WhatsApp Action Button */}
+                          <div className="pt-2">
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              <span>WhatsApp Customer</span>
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -3229,6 +4078,46 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
               <button
                 onClick={() => {
+                  setActiveTab('trade_ins');
+                  setIsMobileMoreOpen(false);
+                }}
+                className={`w-full flex items-center justify-between p-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  activeTab === 'trade_ins'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-gray-50 dark:bg-gray-800/60 text-gray-800 dark:text-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <ArrowLeftRight className="w-4 h-4 text-blue-500" />
+                  <span>Sell & Trade-In Requests</span>
+                </div>
+                <span className="text-[10px] bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded-full font-bold">
+                  {tradeInRequests.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setActiveTab('repairs');
+                  setIsMobileMoreOpen(false);
+                }}
+                className={`w-full flex items-center justify-between p-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  activeTab === 'repairs'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-gray-50 dark:bg-gray-800/60 text-gray-800 dark:text-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <Wrench className="w-4 h-4 text-amber-500" />
+                  <span>Console & Controller Repairs</span>
+                </div>
+                <span className="text-[10px] bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full font-bold">
+                  {repairRequests.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => {
                   setActiveTab('content');
                   setIsMobileMoreOpen(false);
                 }}
@@ -3318,6 +4207,121 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <span>Lock & Logout</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* High-Resolution Image Lightbox Modal for Trade-In & Repair Photos */}
+      {lightboxImage.isOpen && lightboxImage.images.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200"
+          onClick={() => setLightboxImage((prev) => ({ ...prev, isOpen: false }))}
+        >
+          <div
+            className="relative max-w-4xl w-full max-h-[92vh] flex flex-col items-center bg-gray-950/80 rounded-3xl border border-gray-800 p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Lightbox Top Header */}
+            <div className="w-full flex items-center justify-between text-white pb-3 border-b border-gray-800">
+              <div className="min-w-0 pr-3">
+                <h4 className="text-sm font-bold truncate text-white">
+                  {lightboxImage.title}
+                </h4>
+                <span className="text-xs text-blue-400 font-medium">
+                  Photo Angle {lightboxImage.currentIndex + 1} of {lightboxImage.images.length}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={lightboxImage.images[lightboxImage.currentIndex]}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 hover:text-white transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-semibold"
+                  title="Open original high-res in new tab"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span className="hidden sm:inline">Open Original</span>
+                </a>
+                <button
+                  onClick={() => setLightboxImage((prev) => ({ ...prev, isOpen: false }))}
+                  className="p-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                  title="Close preview"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Lightbox Main Image Preview with Previous/Next Controls */}
+            <div className="relative w-full flex-1 flex items-center justify-center min-h-[280px] max-h-[68vh] my-3 overflow-hidden rounded-2xl bg-black/60">
+              <img
+                src={lightboxImage.images[lightboxImage.currentIndex]}
+                alt={`Angle ${lightboxImage.currentIndex + 1}`}
+                className="max-h-[66vh] max-w-full object-contain rounded-xl shadow-2xl transition-all duration-200"
+              />
+
+              {lightboxImage.images.length > 1 && (
+                <>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLightboxImage((prev) => ({
+                        ...prev,
+                        currentIndex:
+                          (prev.currentIndex - 1 + prev.images.length) % prev.images.length,
+                      }));
+                    }}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white backdrop-blur-xs transition-colors cursor-pointer shadow-lg hover:scale-105 active:scale-95"
+                    title="Previous angle"
+                  >
+                    <ChevronLeft className="w-6 h-6" />
+                  </button>
+
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLightboxImage((prev) => ({
+                        ...prev,
+                        currentIndex: (prev.currentIndex + 1) % prev.images.length,
+                      }));
+                    }}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white backdrop-blur-xs transition-colors cursor-pointer shadow-lg hover:scale-105 active:scale-95"
+                    title="Next angle"
+                  >
+                    <ChevronRight className="w-6 h-6" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* Bottom Angle Strip Thumbnails */}
+            {lightboxImage.images.length > 1 && (
+              <div className="flex items-center gap-2 overflow-x-auto p-1.5 max-w-full no-scrollbar">
+                {lightboxImage.images.map((imgUrl, idx) => (
+                  <button
+                    key={idx}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLightboxImage((prev) => ({ ...prev, currentIndex: idx }));
+                    }}
+                    className={`relative w-14 h-14 rounded-xl overflow-hidden shrink-0 border-2 transition-all cursor-pointer ${
+                      idx === lightboxImage.currentIndex
+                        ? 'border-blue-500 scale-105 shadow-md shadow-blue-500/30'
+                        : 'border-gray-800 opacity-60 hover:opacity-100'
+                    }`}
+                  >
+                    <img
+                      src={imgUrl}
+                      alt={`Thumb ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute bottom-0 inset-x-0 bg-black/70 text-[9px] text-white text-center font-bold">
+                      {idx + 1}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
