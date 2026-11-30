@@ -1107,8 +1107,15 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                                         ))}
                                       </div>
                                     ) : (
-                                      <div className="p-3 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-center text-gray-400 text-xs">
-                                        No photos attached
+                                      <div className="p-3.5 rounded-xl border border-dashed border-gray-200 dark:border-gray-750 text-center text-xs space-y-0.5 bg-gray-50/50 dark:bg-gray-800/30">
+                                        <p className="font-semibold text-gray-600 dark:text-gray-300">
+                                          {trade.status === 'Completed' || trade.status === 'Payout Completed'
+                                            ? 'Photos auto-deleted after trade completion'
+                                            : 'Photos auto-deleted (10-day retention policy)'}
+                                        </p>
+                                        <p className="text-[10px] text-gray-400">
+                                          Physical inspection completed at DJN Tech lab.
+                                        </p>
                                       </div>
                                     )}
                                   </div>
@@ -1364,8 +1371,15 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                                         ))}
                                       </div>
                                     ) : (
-                                      <div className="p-3 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-center text-gray-400 text-xs">
-                                        No photos attached
+                                      <div className="p-3.5 rounded-xl border border-dashed border-gray-200 dark:border-gray-750 text-center text-xs space-y-0.5 bg-gray-50/50 dark:bg-gray-800/30">
+                                        <p className="font-semibold text-gray-600 dark:text-gray-300">
+                                          {trade.status === 'Completed' || trade.status === 'Payout Completed'
+                                            ? 'Photos auto-deleted after trade completion'
+                                            : 'Photos auto-deleted (10-day retention policy)'}
+                                        </p>
+                                        <p className="text-[10px] text-gray-400">
+                                          Physical inspection completed at DJN Tech lab.
+                                        </p>
                                       </div>
                                     )}
                                   </div>

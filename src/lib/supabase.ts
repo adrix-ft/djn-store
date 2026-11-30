@@ -918,10 +918,216 @@ export async function updateTradeInStatusInDB(id: string, status: string): Promi
 }
 
 /**
- * Admin: Delete Trade-In request
+ * Extracts storage object path from a Supabase Storage public URL
+ * e.g. "https://...supabase.co/storage/v1/object/public/sell%20and%20repair%20request/sell/DJN-SELL-123/img.webp"
+ * -> "sell/DJN-SELL-123/img.webp"
+ */
+export function extractStoragePathFromUrl(url: string, bucket: string = SELL_REPAIR_BUCKET): string | null {
+  if (!url || typeof url !== 'string') return null;
+  try {
+    const decodedUrl = decodeURIComponent(url);
+    const bucketToken = `/${bucket}/`;
+    const idx = decodedUrl.indexOf(bucketToken);
+    if (idx !== -1) {
+      return decodedUrl.slice(idx + bucketToken.length).split('?')[0];
+    }
+    const encodedBucket = encodeURIComponent(bucket);
+    const encodedToken = `/${encodedBucket}/`;
+    const encIdx = url.indexOf(encodedToken);
+    if (encIdx !== -1) {
+      return decodeURIComponent(url.slice(encIdx + encodedToken.length)).split('?')[0];
+    }
+  } catch (e) {
+    console.warn('[Supabase Storage] Error parsing storage path from URL:', e);
+  }
+  return null;
+}
+
+/**
+ * Removes all uploaded photos belonging to a request from the 'sell and repair request' bucket.
+ */
+export async function deleteRequestPhotosFromStorage(
+  category: 'sell' | 'repair',
+  requestId: string,
+  photoUrls: string[] = []
+): Promise<number> {
+  let deletedCount = 0;
+  const pathsToDelete = new Set<string>();
+
+  // 1. Try listing files in the folder (e.g. sell/DJN-SELL-123)
+  try {
+    const folder = `${category}/${requestId}`;
+    const { data: list, error: listError } = await supabase.storage
+      .from(SELL_REPAIR_BUCKET)
+      .list(folder);
+
+    if (!listError && Array.isArray(list) && list.length > 0) {
+      for (const item of list) {
+        if (item.name) {
+          pathsToDelete.add(`${folder}/${item.name}`);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[Supabase Storage] Error listing folder for delete:', err);
+  }
+
+  // 2. Parse any explicit URLs provided
+  if (Array.isArray(photoUrls)) {
+    for (const url of photoUrls) {
+      const path = extractStoragePathFromUrl(url, SELL_REPAIR_BUCKET);
+      if (path) {
+        pathsToDelete.add(path);
+      }
+    }
+  }
+
+  // 3. Batch remove from Supabase Storage
+  if (pathsToDelete.size > 0) {
+    try {
+      const fileList = Array.from(pathsToDelete);
+      const { error } = await supabase.storage
+        .from(SELL_REPAIR_BUCKET)
+        .remove(fileList);
+
+      if (!error) {
+        deletedCount = fileList.length;
+        console.log(`[Supabase Storage] Deleted ${deletedCount} photos for ${requestId}:`, fileList);
+      } else {
+        console.warn(`[Supabase Storage] Partial or failed delete for ${requestId}:`, error);
+      }
+    } catch (err) {
+      console.error(`[Supabase Storage] Error removing photos for ${requestId}:`, err);
+    }
+  }
+
+  return deletedCount;
+}
+
+/**
+ * Purge photos for a Trade-in / Sell request (from storage and reset DB column)
+ */
+export async function purgeTradeInPhotos(requestId: string, photoUrls: string[] = []): Promise<boolean> {
+  try {
+    // 1. Delete from storage
+    await deleteRequestPhotosFromStorage('sell', requestId, photoUrls);
+
+    // 2. Clear photos column in database
+    const { error } = await supabase
+      .from('trade_in_requests')
+      .update({ photos: [] })
+      .eq('id', requestId);
+
+    if (error) {
+      console.error('[Supabase] Error clearing trade-in photos column:', error);
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    console.error('[Supabase] Error purging trade-in photos:', err);
+    return false;
+  }
+}
+
+/**
+ * Purge photos for a Repair request (from storage and reset DB column)
+ */
+export async function purgeRepairPhotos(requestId: string, photoUrls: string[] = []): Promise<boolean> {
+  try {
+    // 1. Delete from storage
+    await deleteRequestPhotosFromStorage('repair', requestId, photoUrls);
+
+    // 2. Clear photos column in database
+    const { error } = await supabase
+      .from('repair_requests')
+      .update({ photos: [] })
+      .eq('id', requestId);
+
+    if (error) {
+      console.error('[Supabase] Error clearing repair photos column:', error);
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    console.error('[Supabase] Error purging repair photos:', err);
+    return false;
+  }
+}
+
+/**
+ * Auto-purges uploaded photos older than 10 days OR for requests that are completed / cancelled / delivered
+ */
+export async function autoPurgeExpiredOrCompletedPhotos(
+  maxAgeDays: number = 10
+): Promise<{ tradeInsPurged: number; repairsPurged: number }> {
+  let tradeInsPurged = 0;
+  let repairsPurged = 0;
+
+  try {
+    const cutoffDate = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1000).toISOString();
+
+    // 1. Check Trade-In requests
+    const { data: tradeIns, error: tradeErr } = await supabase
+      .from('trade_in_requests')
+      .select('id, photos, status, created_at');
+
+    if (!tradeErr && Array.isArray(tradeIns)) {
+      const toPurge = tradeIns.filter((it) => {
+        const hasPhotos = Array.isArray(it.photos) && it.photos.length > 0;
+        if (!hasPhotos) return false;
+
+        const isExpired = it.created_at && it.created_at < cutoffDate;
+        const isCompleted = ['Completed', 'Payout Completed', 'Trade-in Completed', 'Cancelled'].includes(it.status);
+        return isExpired || isCompleted;
+      });
+
+      for (const item of toPurge) {
+        const ok = await purgeTradeInPhotos(item.id, item.photos);
+        if (ok) tradeInsPurged++;
+      }
+    }
+
+    // 2. Check Repair requests
+    const { data: repairs, error: repairErr } = await supabase
+      .from('repair_requests')
+      .select('id, photos, status, created_at');
+
+    if (!repairErr && Array.isArray(repairs)) {
+      const toPurge = repairs.filter((it) => {
+        const hasPhotos = Array.isArray(it.photos) && it.photos.length > 0;
+        if (!hasPhotos) return false;
+
+        const isExpired = it.created_at && it.created_at < cutoffDate;
+        const isCompleted = ['Delivered', 'Delivered & Closed', 'Completed', 'Cancelled'].includes(it.status);
+        return isExpired || isCompleted;
+      });
+
+      for (const item of toPurge) {
+        const ok = await purgeRepairPhotos(item.id, item.photos);
+        if (ok) repairsPurged++;
+      }
+    }
+
+    if (tradeInsPurged > 0 || repairsPurged > 0) {
+      console.log(`[Auto-Purge] Cleaned photos for ${tradeInsPurged} trade-ins and ${repairsPurged} repairs.`);
+    }
+  } catch (err) {
+    console.error('[Supabase] Error running auto-purge for expired photos:', err);
+  }
+
+  return { tradeInsPurged, repairsPurged };
+}
+
+/**
+ * Admin: Delete Trade-In request (and purges any associated photos)
  */
 export async function deleteTradeInRequestFromDB(id: string): Promise<boolean> {
   try {
+    // Purge associated photos from storage first
+    await deleteRequestPhotosFromStorage('sell', id);
+
     const { error } = await supabase
       .from('trade_in_requests')
       .delete()
@@ -998,10 +1204,13 @@ export async function updateRepairStatusInDB(id: string, status: string): Promis
 }
 
 /**
- * Admin: Delete Repair request
+ * Admin: Delete Repair request (and purges any associated photos)
  */
 export async function deleteRepairRequestFromDB(id: string): Promise<boolean> {
   try {
+    // Purge associated photos from storage first
+    await deleteRequestPhotosFromStorage('repair', id);
+
     const { error } = await supabase
       .from('repair_requests')
       .delete()

@@ -31,6 +31,9 @@ import {
   fetchRepairRequestsFromDB,
   updateRepairStatusInDB,
   deleteRepairRequestFromDB,
+  purgeTradeInPhotos,
+  purgeRepairPhotos,
+  autoPurgeExpiredOrCompletedPhotos,
 } from '../lib/supabase';
 import { AdminAnalytics } from './AdminAnalytics';
 import {
@@ -279,6 +282,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   useEffect(() => {
     loadTradeIns();
     loadRepairs();
+    // Auto-purge photos older than 10 days or for completed requests in background
+    autoPurgeExpiredOrCompletedPhotos(10).catch(() => {});
   }, []);
 
   const handleUpdateTradeInStatus = async (id: string, newStatus: string) => {
@@ -288,6 +293,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         prev.map((it) => (it.id === id ? { ...it, status: newStatus as any } : it))
       );
       showToast(`Trade-in status updated to ${newStatus}`);
+
+      // Auto-purge photos once request is completed/paid or cancelled to free storage
+      if (['Completed', 'Payout Completed', 'Trade-in Completed', 'Cancelled'].includes(newStatus)) {
+        const tradeItem = tradeInRequests.find((it) => it.id === id);
+        if (tradeItem && tradeItem.photos && tradeItem.photos.length > 0) {
+          await purgeTradeInPhotos(id, tradeItem.photos);
+          setTradeInRequests((prev) =>
+            prev.map((it) => (it.id === id ? { ...it, photos: [] } : it))
+          );
+          showToast(`Photos for ${id} auto-purged from storage (Completed)`);
+        }
+      }
     } else {
       showToast('Failed to update status');
     }
@@ -298,9 +315,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const ok = await deleteTradeInRequestFromDB(id);
     if (ok) {
       setTradeInRequests((prev) => prev.filter((it) => it.id !== id));
-      showToast(`Trade-in request ${id} deleted`);
+      showToast(`Trade-in request ${id} and photos deleted`);
     } else {
       showToast('Failed to delete request');
+    }
+  };
+
+  const handleManualPurgeTradeInPhotos = async (id: string, photos: string[]) => {
+    if (!window.confirm(`Permanently delete all uploaded photos for trade-in request ${id} from Supabase Storage?`)) return;
+    const ok = await purgeTradeInPhotos(id, photos);
+    if (ok) {
+      setTradeInRequests((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, photos: [] } : it))
+      );
+      showToast(`Photos permanently purged for ${id}`);
+    } else {
+      showToast('Failed to purge photos');
     }
   };
 
@@ -311,6 +341,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         prev.map((it) => (it.id === id ? { ...it, status: newStatus as any } : it))
       );
       showToast(`Repair status updated to ${newStatus}`);
+
+      // Auto-purge photos once repair is delivered/closed or completed to free storage
+      if (['Delivered', 'Delivered & Closed', 'Completed', 'Cancelled'].includes(newStatus)) {
+        const repairItem = repairRequests.find((it) => it.id === id);
+        if (repairItem && repairItem.photos && repairItem.photos.length > 0) {
+          await purgeRepairPhotos(id, repairItem.photos);
+          setRepairRequests((prev) =>
+            prev.map((it) => (it.id === id ? { ...it, photos: [] } : it))
+          );
+          showToast(`Photos for ${id} auto-purged from storage (Service Closed)`);
+        }
+      }
     } else {
       showToast('Failed to update status');
     }
@@ -321,9 +363,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const ok = await deleteRepairRequestFromDB(id);
     if (ok) {
       setRepairRequests((prev) => prev.filter((it) => it.id !== id));
-      showToast(`Repair request ${id} deleted`);
+      showToast(`Repair request ${id} and photos deleted`);
     } else {
       showToast('Failed to delete request');
+    }
+  };
+
+  const handleManualPurgeRepairPhotos = async (id: string, photos: string[]) => {
+    if (!window.confirm(`Permanently delete all uploaded photos for repair request ${id} from Supabase Storage?`)) return;
+    const ok = await purgeRepairPhotos(id, photos);
+    if (ok) {
+      setRepairRequests((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, photos: [] } : it))
+      );
+      showToast(`Photos permanently purged for ${id}`);
+    } else {
+      showToast('Failed to purge photos');
+    }
+  };
+
+  const handleRunBatchPhotoPurge = async () => {
+    const result = await autoPurgeExpiredOrCompletedPhotos(10);
+    if (result.tradeInsPurged > 0 || result.repairsPurged > 0) {
+      showToast(`Purged photos from ${result.tradeInsPurged} trade-ins & ${result.repairsPurged} repairs`);
+      loadTradeIns();
+      loadRepairs();
+    } else {
+      showToast('No photos older than 10 days or from completed requests found to purge');
     }
   };
 
@@ -1785,6 +1851,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
               <div className="flex items-center gap-2">
                 <button
+                  onClick={handleRunBatchPhotoPurge}
+                  className="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Purge photos older than 10 days or from completed requests"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-amber-500" />
+                  <span className="hidden sm:inline">Purge Expired Photos (&gt;10d)</span>
+                  <span className="sm:hidden">Purge (&gt;10d)</span>
+                </button>
+
+                <button
                   onClick={loadTradeIns}
                   disabled={isLoadingTradeIns}
                   className="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -2028,18 +2104,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 <Camera className="w-3.5 h-3.5 text-blue-600" />
                                 Product Photos ({trade.photos?.length || 0})
                               </span>
-                              {trade.photos && trade.photos.length > 0 && (
-                                <span className="text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline"
-                                  onClick={() =>
-                                    setLightboxImage({
-                                      isOpen: true,
-                                      images: trade.photos || [],
-                                      currentIndex: 0,
-                                      title: `${trade.customer_name} - ${trade.model_name}`,
-                                    })
-                                  }
-                                >
-                                  View all
+                              {trade.photos && trade.photos.length > 0 ? (
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className="text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline"
+                                    onClick={() =>
+                                      setLightboxImage({
+                                        isOpen: true,
+                                        images: trade.photos || [],
+                                        currentIndex: 0,
+                                        title: `${trade.customer_name} - ${trade.model_name}`,
+                                      })
+                                    }
+                                  >
+                                    View all
+                                  </span>
+                                  <span className="text-gray-300 dark:text-gray-700">·</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleManualPurgeTradeInPhotos(trade.id, trade.photos || [])}
+                                    title="Purge photos permanently from Supabase Storage"
+                                    className="text-[10px] text-red-500 hover:text-red-700 font-semibold cursor-pointer hover:underline"
+                                  >
+                                    Purge
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                                  Purged
                                 </span>
                               )}
                             </div>
@@ -2076,8 +2168,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               </div>
                             ) : (
                               <div className="p-4 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-center text-gray-400 space-y-1">
-                                <Camera className="w-5 h-5 mx-auto opacity-50" />
-                                <p className="text-[11px]">No photos uploaded</p>
+                                <CheckCircle2 className="w-5 h-5 mx-auto text-emerald-500 opacity-80" />
+                                <p className="text-[11px] font-medium text-gray-600 dark:text-gray-300">
+                                  Photos purged (Storage freed)
+                                </p>
+                                <p className="text-[10px] text-gray-400">
+                                  Auto-deleted after completion / 10-day retention
+                                </p>
                               </div>
                             )}
                           </div>
@@ -2138,6 +2235,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  onClick={handleRunBatchPhotoPurge}
+                  className="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Purge photos older than 10 days or from completed requests"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-amber-500" />
+                  <span className="hidden sm:inline">Purge Expired Photos (&gt;10d)</span>
+                  <span className="sm:hidden">Purge (&gt;10d)</span>
+                </button>
+
                 <button
                   onClick={loadRepairs}
                   disabled={isLoadingRepairs}
@@ -2367,18 +2474,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 <Camera className="w-3.5 h-3.5 text-blue-600" />
                                 Fault & Device Photos ({repair.photos?.length || 0})
                               </span>
-                              {repair.photos && repair.photos.length > 0 && (
-                                <span className="text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline"
-                                  onClick={() =>
-                                    setLightboxImage({
-                                      isOpen: true,
-                                      images: repair.photos || [],
-                                      currentIndex: 0,
-                                      title: `${repair.customer_name} - ${repair.console_type}`,
-                                    })
-                                  }
-                                >
-                                  View all
+                              {repair.photos && repair.photos.length > 0 ? (
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className="text-[10px] text-blue-600 font-semibold cursor-pointer hover:underline"
+                                    onClick={() =>
+                                      setLightboxImage({
+                                        isOpen: true,
+                                        images: repair.photos || [],
+                                        currentIndex: 0,
+                                        title: `${repair.customer_name} - ${repair.console_type}`,
+                                      })
+                                    }
+                                  >
+                                    View all
+                                  </span>
+                                  <span className="text-gray-300 dark:text-gray-700">·</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleManualPurgeRepairPhotos(repair.id, repair.photos || [])}
+                                    title="Purge photos permanently from Supabase Storage"
+                                    className="text-[10px] text-red-500 hover:text-red-700 font-semibold cursor-pointer hover:underline"
+                                  >
+                                    Purge
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                                  Purged
                                 </span>
                               )}
                             </div>
@@ -2415,8 +2538,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               </div>
                             ) : (
                               <div className="p-4 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 text-center text-gray-400 space-y-1">
-                                <Camera className="w-5 h-5 mx-auto opacity-50" />
-                                <p className="text-[11px]">No photos uploaded</p>
+                                <CheckCircle2 className="w-5 h-5 mx-auto text-emerald-500 opacity-80" />
+                                <p className="text-[11px] font-medium text-gray-600 dark:text-gray-300">
+                                  Photos purged (Storage freed)
+                                </p>
+                                <p className="text-[10px] text-gray-400">
+                                  Auto-deleted after completion / 10-day retention
+                                </p>
                               </div>
                             )}
                           </div>
