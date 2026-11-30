@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   ChevronRight,
   ShieldCheck,
@@ -20,7 +20,11 @@ import {
   Camera,
   Image as ImageIcon,
   AlertCircle,
-  Loader2
+  Loader2,
+  User,
+  Mail,
+  MapPin,
+  CreditCard
 } from 'lucide-react';
 import { Category, Platform, Product } from '../types/store';
 import { submitTradeInRequestToDB, uploadRequestPhotos } from '../lib/supabase';
@@ -132,16 +136,168 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
   const totalCashEstimate = Math.max(3000, baseCalculated + sealBonus + controllerBonus + boxBonus + gamesBonus);
   const storeCreditEstimate = Math.round(totalCashEstimate * 1.1); // +10% store credit bonus
 
-  // Photo handlers
+  // Field touch tracking for instant validation feedback
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const handleBlur = (field: string) => {
+    setTouched((prev) => ({ ...prev, [field]: true }));
+  };
+
+  // Form input sanitizers: ensure users can only type valid characters
+  const handleNameChange = (val: string) => {
+    // Only letters, spaces, dots, and hyphens (strips numbers and special chars)
+    const clean = val.replace(/[^a-zA-Z\s.'-]/g, '').slice(0, 60);
+    setFormData((prev) => ({ ...prev, fullName: clean }));
+  };
+
+  const handlePhoneChange = (val: string) => {
+    let clean = val.replace(/\D/g, '');
+    if (clean.length > 10 && clean.startsWith('91')) {
+      clean = clean.slice(2);
+    }
+    setFormData((prev) => ({ ...prev, phone: clean.slice(0, 10) }));
+  };
+
+  const handleEmailChange = (val: string) => {
+    setFormData((prev) => ({ ...prev, email: val.trim() }));
+  };
+
+  const handleUpiChange = (val: string) => {
+    // Only allowed characters for UPI: a-z, 0-9, ., -, _, @
+    const clean = val.replace(/[^a-zA-Z0-9.\-_@]/g, '').toLowerCase().slice(0, 64);
+    setFormData((prev) => ({ ...prev, upiId: clean }));
+  };
+
+  const handleCityChange = (val: string) => {
+    // Letters, spaces, and hyphens only
+    const clean = val.replace(/[^a-zA-Z\s-]/g, '').slice(0, 40);
+    setFormData((prev) => ({ ...prev, city: clean }));
+  };
+
+  const handlePincodeChange = (val: string) => {
+    // Digits only, exactly 6 characters max
+    const clean = val.replace(/\D/g, '').slice(0, 6);
+    setFormData((prev) => ({ ...prev, pincode: clean }));
+  };
+
+  const handleAddressChange = (val: string) => {
+    setFormData((prev) => ({ ...prev, address: val.slice(0, 250) }));
+  };
+
+  // Memoized comprehensive validation errors
+  const formValidationErrors = useMemo(() => {
+    const errs: Record<string, string | null> = {};
+
+    // Full Name
+    const cleanName = formData.fullName.trim();
+    if (!cleanName) {
+      errs.fullName = 'Full Name is required';
+    } else if (cleanName.length < 3) {
+      errs.fullName = 'Full Name must be at least 3 letters';
+    } else if (!/^[a-zA-Z\s.']{3,60}$/.test(cleanName)) {
+      errs.fullName = 'Name can only contain alphabets and spaces';
+    } else {
+      errs.fullName = null;
+    }
+
+    // Phone
+    const digitsOnly = formData.phone.replace(/\D/g, '');
+    if (!digitsOnly) {
+      errs.phone = 'Mobile number is required';
+    } else if (digitsOnly.length !== 10) {
+      errs.phone = 'Mobile number must be exactly 10 digits';
+    } else if (!/^[6-9]\d{9}$/.test(digitsOnly)) {
+      errs.phone = 'Must be a valid Indian mobile number starting with 6, 7, 8, or 9';
+    } else {
+      errs.phone = null;
+    }
+
+    // Email
+    const cleanEmail = formData.email.trim();
+    if (!cleanEmail) {
+      errs.email = 'Email address is required';
+    } else if (!/^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(cleanEmail)) {
+      errs.email = 'Please enter a valid email address (e.g. name@domain.com)';
+    } else {
+      errs.email = null;
+    }
+
+    // UPI ID
+    const cleanUpi = formData.upiId.trim();
+    if (!cleanUpi) {
+      errs.upiId = 'UPI ID is required for instant payout';
+    } else if (!/^[a-zA-Z0-9.\-_]{2,64}@[a-zA-Z]{2,64}$/.test(cleanUpi)) {
+      errs.upiId = 'Enter a valid UPI ID (e.g. yourname@bank or 9876543210@paytm)';
+    } else {
+      errs.upiId = null;
+    }
+
+    // City
+    const cleanCity = formData.city.trim();
+    if (!cleanCity) {
+      errs.city = 'City is required';
+    } else if (cleanCity.length < 2) {
+      errs.city = 'City must be at least 2 letters';
+    } else if (!/^[a-zA-Z\s-]{2,40}$/.test(cleanCity)) {
+      errs.city = 'City can only contain alphabets and spaces';
+    } else {
+      errs.city = null;
+    }
+
+    // Pincode
+    const cleanPin = formData.pincode.trim();
+    if (!cleanPin) {
+      errs.pincode = 'PIN Code is required';
+    } else if (!/^[1-9][0-9]{5}$/.test(cleanPin)) {
+      errs.pincode = 'Must be a valid 6-digit Indian PIN Code';
+    } else {
+      errs.pincode = null;
+    }
+
+    // Address
+    const cleanAddress = formData.address.trim();
+    if (!cleanAddress) {
+      errs.address = 'Complete pickup address is required';
+    } else if (cleanAddress.length < 10) {
+      errs.address = 'Address must be at least 10 characters (include flat/house & street)';
+    } else {
+      errs.address = null;
+    }
+
+    // Photos
+    if (selectedPhotos.length < 3) {
+      errs.photos = `Please upload at least 3 photos from different angles (${selectedPhotos.length}/3 uploaded)`;
+    } else if (selectedPhotos.length > 5) {
+      errs.photos = 'Maximum 5 photos allowed. Please remove extra photos.';
+    } else {
+      errs.photos = null;
+    }
+
+    return errs;
+  }, [formData, selectedPhotos]);
+
+  // Photo handlers with strict file validation
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files) return;
     const incomingFiles = Array.from(e.target.files);
-    
+
+    // Validate only genuine image types
+    const validImages = incomingFiles.filter((f) => f.type.startsWith('image/'));
+    if (validImages.length < incomingFiles.length) {
+      setFormError('Only image files (JPG, PNG, WebP) are allowed. Non-image files were skipped.');
+    }
+
+    // Validate size limit (max 15MB per photo)
+    const oversized = validImages.filter((f) => f.size > 15 * 1024 * 1024);
+    if (oversized.length > 0) {
+      setFormError('Some images exceed 15MB. Please upload photos under 15MB each.');
+      return;
+    }
+
     // Check maximum 5 pictures limit
-    const combinedFiles = [...selectedPhotos, ...incomingFiles].slice(0, 5);
-    if (selectedPhotos.length + incomingFiles.length > 5) {
+    const combinedFiles = [...selectedPhotos, ...validImages].slice(0, 5);
+    if (selectedPhotos.length + validImages.length > 5) {
       setFormError('Maximum 5 product photos allowed.');
-    } else {
+    } else if (combinedFiles.length >= 3) {
       setFormError(null);
     }
 
@@ -197,21 +353,23 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
     e.preventDefault();
     setFormError(null);
 
-    // Validate phone number
-    const cleanPhone = formData.phone.replace(/\D/g, '');
-    if (cleanPhone.length < 10) {
-      setFormError('Please enter a valid 10-digit mobile number.');
-      return;
-    }
+    // Mark all fields touched
+    setTouched({
+      fullName: true,
+      phone: true,
+      email: true,
+      upiId: true,
+      city: true,
+      pincode: true,
+      address: true,
+      photos: true,
+    });
 
-    // Validate at least 3 photos
-    if (selectedPhotos.length < 3) {
-      setFormError('Please upload at least 3 photos from different angles (Front, Back/Ports with warranty seal, and Controller/Accessories).');
-      return;
-    }
-
-    if (selectedPhotos.length > 5) {
-      setFormError('Maximum limit is 5 photos. Please remove extra photos.');
+    // Check for any validation error
+    const errorEntries = Object.entries(formValidationErrors).filter(([_, err]) => err !== null);
+    if (errorEntries.length > 0) {
+      const firstErrorMessage = errorEntries[0][1];
+      setFormError(firstErrorMessage || 'Please fill in all required fields with valid details.');
       return;
     }
 
@@ -782,94 +940,222 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                   </div>
                 )}
 
-                <form onSubmit={handleBookingSubmit} className="space-y-4 text-xs">
+                <form onSubmit={handleBookingSubmit} className="space-y-4 text-xs" noValidate>
+                  {/* Full Name */}
                   <div>
                     <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
                       Full Name *
                     </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Rahul Sharma"
-                      value={formData.fullName}
-                      onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
-                    />
+                    <div className="relative">
+                      <User className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Rahul Sharma"
+                        value={formData.fullName}
+                        onChange={(e) => handleNameChange(e.target.value)}
+                        onBlur={() => handleBlur('fullName')}
+                        className={`w-full pl-9 pr-9 py-2.5 rounded-xl border text-xs text-[#111827] dark:text-white bg-[#f9fafb] dark:bg-[#161f30] transition-colors focus:outline-none ${
+                          touched.fullName && formValidationErrors.fullName
+                            ? 'border-red-400 focus:border-red-500 bg-red-50/20'
+                            : touched.fullName && !formValidationErrors.fullName
+                            ? 'border-emerald-500 focus:border-emerald-600'
+                            : 'border-[#e5e7eb] dark:border-[#2d3748] focus:border-blue-500'
+                        }`}
+                      />
+                      {touched.fullName && !formValidationErrors.fullName && (
+                        <CheckCircle2 className="absolute right-2.5 top-2.5 w-4 h-4 text-emerald-500" />
+                      )}
+                      {touched.fullName && formValidationErrors.fullName && (
+                        <AlertCircle className="absolute right-2.5 top-2.5 w-4 h-4 text-red-500" />
+                      )}
+                    </div>
+                    {touched.fullName && formValidationErrors.fullName && (
+                      <p className="text-[10px] text-red-500 mt-1 font-medium">{formValidationErrors.fullName}</p>
+                    )}
                   </div>
 
+                  {/* Phone & Email */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* WhatsApp Mobile */}
                     <div>
                       <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
                         WhatsApp Number *
                       </label>
-                      <input
-                        type="tel"
-                        required
-                        placeholder="+91 98765 43210"
-                        value={formData.phone}
-                        onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
-                      />
+                      <div className="relative">
+                        <span className="absolute left-3 top-2.5 text-xs font-bold text-gray-500 select-none">
+                          +91
+                        </span>
+                        <input
+                          type="tel"
+                          required
+                          placeholder="98765 43210"
+                          value={formData.phone}
+                          onChange={(e) => handlePhoneChange(e.target.value)}
+                          onBlur={() => handleBlur('phone')}
+                          className={`w-full pl-11 pr-9 py-2.5 rounded-xl border text-xs text-[#111827] dark:text-white bg-[#f9fafb] dark:bg-[#161f30] transition-colors focus:outline-none ${
+                            touched.phone && formValidationErrors.phone
+                              ? 'border-red-400 focus:border-red-500 bg-red-50/20'
+                              : touched.phone && !formValidationErrors.phone
+                              ? 'border-emerald-500 focus:border-emerald-600'
+                              : 'border-[#e5e7eb] dark:border-[#2d3748] focus:border-blue-500'
+                          }`}
+                        />
+                        {touched.phone && !formValidationErrors.phone && (
+                          <CheckCircle2 className="absolute right-2.5 top-2.5 w-4 h-4 text-emerald-500" />
+                        )}
+                        {touched.phone && formValidationErrors.phone && (
+                          <AlertCircle className="absolute right-2.5 top-2.5 w-4 h-4 text-red-500" />
+                        )}
+                      </div>
+                      {touched.phone && formValidationErrors.phone ? (
+                        <p className="text-[10px] text-red-500 mt-1 font-medium">{formValidationErrors.phone}</p>
+                      ) : (
+                        <span className="text-[10px] text-gray-400 mt-0.5 block">10 digits for pickup & quote lock</span>
+                      )}
                     </div>
+
+                    {/* Email */}
                     <div>
                       <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
                         Email Address *
                       </label>
-                      <input
-                        type="email"
-                        required
-                        placeholder="e.g. rahul@example.com"
-                        value={formData.email}
-                        onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
-                      />
+                      <div className="relative">
+                        <Mail className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+                        <input
+                          type="email"
+                          required
+                          placeholder="e.g. rahul@example.com"
+                          value={formData.email}
+                          onChange={(e) => handleEmailChange(e.target.value)}
+                          onBlur={() => handleBlur('email')}
+                          className={`w-full pl-9 pr-9 py-2.5 rounded-xl border text-xs text-[#111827] dark:text-white bg-[#f9fafb] dark:bg-[#161f30] transition-colors focus:outline-none ${
+                            touched.email && formValidationErrors.email
+                              ? 'border-red-400 focus:border-red-500 bg-red-50/20'
+                              : touched.email && !formValidationErrors.email
+                              ? 'border-emerald-500 focus:border-emerald-600'
+                              : 'border-[#e5e7eb] dark:border-[#2d3748] focus:border-blue-500'
+                          }`}
+                        />
+                        {touched.email && !formValidationErrors.email && (
+                          <CheckCircle2 className="absolute right-2.5 top-2.5 w-4 h-4 text-emerald-500" />
+                        )}
+                        {touched.email && formValidationErrors.email && (
+                          <AlertCircle className="absolute right-2.5 top-2.5 w-4 h-4 text-red-500" />
+                        )}
+                      </div>
+                      {touched.email && formValidationErrors.email && (
+                        <p className="text-[10px] text-red-500 mt-1 font-medium">{formValidationErrors.email}</p>
+                      )}
                     </div>
                   </div>
 
+                  {/* UPI ID */}
                   <div>
                     <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
                       UPI ID for Instant Payment *
                     </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. yourname@okhdfcbank / 9876543210@paytm"
-                      value={formData.upiId}
-                      onChange={(e) => setFormData({ ...formData, upiId: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
-                    />
+                    <div className="relative">
+                      <CreditCard className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. yourname@okhdfcbank / 9876543210@paytm"
+                        value={formData.upiId}
+                        onChange={(e) => handleUpiChange(e.target.value)}
+                        onBlur={() => handleBlur('upiId')}
+                        className={`w-full pl-9 pr-9 py-2.5 rounded-xl border text-xs text-[#111827] dark:text-white bg-[#f9fafb] dark:bg-[#161f30] transition-colors focus:outline-none ${
+                          touched.upiId && formValidationErrors.upiId
+                            ? 'border-red-400 focus:border-red-500 bg-red-50/20'
+                            : touched.upiId && !formValidationErrors.upiId
+                            ? 'border-emerald-500 focus:border-emerald-600'
+                            : 'border-[#e5e7eb] dark:border-[#2d3748] focus:border-blue-500'
+                        }`}
+                      />
+                      {touched.upiId && !formValidationErrors.upiId && (
+                        <CheckCircle2 className="absolute right-2.5 top-2.5 w-4 h-4 text-emerald-500" />
+                      )}
+                      {touched.upiId && formValidationErrors.upiId && (
+                        <AlertCircle className="absolute right-2.5 top-2.5 w-4 h-4 text-red-500" />
+                      )}
+                    </div>
+                    {touched.upiId && formValidationErrors.upiId ? (
+                      <p className="text-[10px] text-red-500 mt-1 font-medium">{formValidationErrors.upiId}</p>
+                    ) : (
+                      <span className="text-[10px] text-gray-400 mt-0.5 block">Payment will be transferred directly to this UPI ID</span>
+                    )}
                   </div>
 
+                  {/* City & Pincode */}
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
                         City *
                       </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Mumbai / Coimbatore / Bengaluru"
-                        value={formData.city}
-                        onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
-                      />
+                      <div className="relative">
+                        <MapPin className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. Mumbai"
+                          value={formData.city}
+                          onChange={(e) => handleCityChange(e.target.value)}
+                          onBlur={() => handleBlur('city')}
+                          className={`w-full pl-9 pr-9 py-2.5 rounded-xl border text-xs text-[#111827] dark:text-white bg-[#f9fafb] dark:bg-[#161f30] transition-colors focus:outline-none ${
+                            touched.city && formValidationErrors.city
+                              ? 'border-red-400 focus:border-red-500 bg-red-50/20'
+                              : touched.city && !formValidationErrors.city
+                              ? 'border-emerald-500 focus:border-emerald-600'
+                              : 'border-[#e5e7eb] dark:border-[#2d3748] focus:border-blue-500'
+                          }`}
+                        />
+                        {touched.city && !formValidationErrors.city && (
+                          <CheckCircle2 className="absolute right-2.5 top-2.5 w-4 h-4 text-emerald-500" />
+                        )}
+                        {touched.city && formValidationErrors.city && (
+                          <AlertCircle className="absolute right-2.5 top-2.5 w-4 h-4 text-red-500" />
+                        )}
+                      </div>
+                      {touched.city && formValidationErrors.city && (
+                        <p className="text-[10px] text-red-500 mt-1 font-medium">{formValidationErrors.city}</p>
+                      )}
                     </div>
+
                     <div>
                       <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
                         Pincode *
                       </label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={6}
-                        placeholder="400013"
-                        value={formData.pincode}
-                        onChange={(e) => setFormData({ ...formData, pincode: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
-                      />
+                      <div className="relative">
+                        <input
+                          type="text"
+                          required
+                          maxLength={6}
+                          placeholder="400013"
+                          value={formData.pincode}
+                          onChange={(e) => handlePincodeChange(e.target.value)}
+                          onBlur={() => handleBlur('pincode')}
+                          className={`w-full px-3.5 pr-9 py-2.5 rounded-xl border text-xs text-[#111827] dark:text-white bg-[#f9fafb] dark:bg-[#161f30] transition-colors focus:outline-none ${
+                            touched.pincode && formValidationErrors.pincode
+                              ? 'border-red-400 focus:border-red-500 bg-red-50/20'
+                              : touched.pincode && !formValidationErrors.pincode
+                              ? 'border-emerald-500 focus:border-emerald-600'
+                              : 'border-[#e5e7eb] dark:border-[#2d3748] focus:border-blue-500'
+                          }`}
+                        />
+                        {touched.pincode && !formValidationErrors.pincode && (
+                          <CheckCircle2 className="absolute right-2.5 top-2.5 w-4 h-4 text-emerald-500" />
+                        )}
+                        {touched.pincode && formValidationErrors.pincode && (
+                          <AlertCircle className="absolute right-2.5 top-2.5 w-4 h-4 text-red-500" />
+                        )}
+                      </div>
+                      {touched.pincode && formValidationErrors.pincode && (
+                        <p className="text-[10px] text-red-500 mt-1 font-medium">{formValidationErrors.pincode}</p>
+                      )}
                     </div>
                   </div>
 
+                  {/* Pickup Address */}
                   <div>
                     <label className="block font-semibold text-[#374151] dark:text-gray-300 mb-1">
                       Complete Pickup Address *
@@ -877,15 +1163,29 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                     <textarea
                       required
                       rows={2}
-                      placeholder="Door no, Building name, Street, Landmark, Area"
+                      placeholder="Door/Flat no, Building name, Street, Landmark, Area"
                       value={formData.address}
-                      onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                      className="w-full px-3.5 py-2 rounded-xl border border-[#e5e7eb] dark:border-[#2d3748] bg-[#f9fafb] dark:bg-[#161f30] text-[#111827] dark:text-white focus:outline-none focus:border-blue-500"
+                      onChange={(e) => handleAddressChange(e.target.value)}
+                      onBlur={() => handleBlur('address')}
+                      className={`w-full px-3.5 py-2 rounded-xl border text-xs text-[#111827] dark:text-white bg-[#f9fafb] dark:bg-[#161f30] transition-colors focus:outline-none ${
+                        touched.address && formValidationErrors.address
+                          ? 'border-red-400 focus:border-red-500 bg-red-50/20'
+                          : touched.address && !formValidationErrors.address
+                          ? 'border-emerald-500 focus:border-emerald-600'
+                          : 'border-[#e5e7eb] dark:border-[#2d3748] focus:border-blue-500'
+                      }`}
                     />
+                    {touched.address && formValidationErrors.address && (
+                      <p className="text-[10px] text-red-500 mt-1 font-medium">{formValidationErrors.address}</p>
+                    )}
                   </div>
 
                   {/* Product Photos Upload Section (Min 3, Max 5 with different angles) */}
-                  <div className="p-4 rounded-2xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200/70 dark:border-blue-900/40 space-y-3">
+                  <div className={`p-4 rounded-2xl border space-y-3 transition-colors ${
+                    touched.photos && formValidationErrors.photos
+                      ? 'bg-red-50/20 dark:bg-red-950/20 border-red-400 dark:border-red-800'
+                      : 'bg-blue-50/50 dark:bg-blue-950/20 border-blue-200/70 dark:border-blue-900/40'
+                  }`}>
                     <div className="flex items-center justify-between">
                       <div>
                         <div className="flex items-center gap-2">
@@ -910,6 +1210,13 @@ export const SellConsolesPage: React.FC<SellConsolesPageProps> = ({
                         </span>
                       </div>
                     </div>
+
+                    {touched.photos && formValidationErrors.photos && (
+                      <div className="p-2 rounded-lg bg-red-100/70 dark:bg-red-950/50 border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-[11px] font-medium flex items-center gap-1.5">
+                        <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                        <span>{formValidationErrors.photos}</span>
+                      </div>
+                    )}
 
                     {/* Angle Guidance Suggestions */}
                     <div className="flex flex-wrap gap-1.5 text-[10px]">

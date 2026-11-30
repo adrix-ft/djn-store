@@ -302,6 +302,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     setTouched((prev) => ({ ...prev, [field]: true }));
   };
 
+  // Clean full name (alphabets, spaces, dots, and hyphens only)
+  const handleNameChange = (val: string) => {
+    const clean = val.replace(/[^a-zA-Z\s.'-]/g, '').slice(0, 60);
+    setFormData((prev) => ({ ...prev, fullName: clean }));
+  };
+
   // Clean phone input (keeps only digits, limits to 10 digits)
   const handlePhoneChange = (val: string) => {
     let clean = val.replace(/\D/g, '');
@@ -314,6 +320,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     if (clean.length <= 10) {
       setFormData((prev) => ({ ...prev, phone: clean }));
     }
+  };
+
+  // Clean city (alphabets and spaces only)
+  const handleCityChange = (val: string) => {
+    const clean = val.replace(/[^a-zA-Z\s-]/g, '').slice(0, 40);
+    setFormData((prev) => ({ ...prev, city: clean }));
+  };
+
+  const handleEmailChange = (val: string) => {
+    setFormData((prev) => ({ ...prev, email: val.trim() }));
   };
 
   // Handle Pincode Change with Smart State/City Detection
@@ -651,7 +667,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     type="text"
                     required
                     value={formData.fullName}
-                    onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
+                    onChange={(e) => handleNameChange(e.target.value)}
                     onBlur={() => handleBlur('fullName')}
                     placeholder="e.g. Ramesh Sundaram"
                     className={`w-full pl-9 pr-8 py-2.5 rounded-xl border text-xs text-[#212121] dark:text-white bg-[#f8fafc] dark:bg-[#161f30] transition-colors focus:outline-none ${
@@ -725,7 +741,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       type="email"
                       required
                       value={formData.email}
-                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                      onChange={(e) => handleEmailChange(e.target.value)}
                       onBlur={() => handleBlur('email')}
                       placeholder="customer@gmail.com"
                       className={`w-full pl-9 pr-8 py-2.5 rounded-xl border text-xs text-[#212121] dark:text-white bg-[#f8fafc] dark:bg-[#161f30] transition-colors focus:outline-none ${
@@ -821,7 +837,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     type="text"
                     required
                     value={formData.city}
-                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                    onChange={(e) => handleCityChange(e.target.value)}
                     onBlur={() => handleBlur('city')}
                     placeholder="e.g. Mumbai"
                     className={`w-full p-2.5 rounded-xl border text-xs text-[#212121] dark:text-white bg-[#f8fafc] dark:bg-[#161f30] transition-colors focus:outline-none ${

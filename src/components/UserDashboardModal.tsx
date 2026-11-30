@@ -180,6 +180,7 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
     };
   });
   const [addressSavedNotice, setAddressSavedNotice] = useState(false);
+  const [addressError, setAddressError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -226,7 +227,46 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
 
   const handleSaveAddress = (e: React.FormEvent) => {
     e.preventDefault();
-    localStorage.setItem('djn_saved_address', JSON.stringify(savedAddress));
+    setAddressError(null);
+
+    const cleanName = savedAddress.fullName.trim();
+    if (!cleanName || cleanName.length < 3) {
+      setAddressError('Full Name must be at least 3 letters.');
+      return;
+    }
+
+    const cleanPhone = savedAddress.phone.replace(/\D/g, '');
+    if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setAddressError('Must be a valid 10-digit Indian mobile number.');
+      return;
+    }
+
+    const cleanAddress = savedAddress.address.trim();
+    if (!cleanAddress || cleanAddress.length < 10) {
+      setAddressError('Complete address must be at least 10 characters.');
+      return;
+    }
+
+    const cleanCity = savedAddress.city.trim();
+    if (!cleanCity || cleanCity.length < 2) {
+      setAddressError('City must be at least 2 characters.');
+      return;
+    }
+
+    const cleanPin = savedAddress.pincode.replace(/\D/g, '');
+    if (cleanPin.length !== 6 || !/^[1-9][0-9]{5}$/.test(cleanPin)) {
+      setAddressError('Must be a valid 6-digit Indian PIN Code.');
+      return;
+    }
+
+    localStorage.setItem('djn_saved_address', JSON.stringify({
+      ...savedAddress,
+      fullName: cleanName,
+      phone: cleanPhone,
+      address: cleanAddress,
+      city: cleanCity,
+      pincode: cleanPin,
+    }));
     setAddressSavedNotice(true);
     setTimeout(() => setAddressSavedNotice(false), 2500);
   };
@@ -1403,7 +1443,14 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                   </div>
                 </div>
 
-                <form onSubmit={handleSaveAddress} className="space-y-3.5 text-xs">
+                <form onSubmit={handleSaveAddress} className="space-y-3.5 text-xs" noValidate>
+                  {addressError && (
+                    <div className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-red-700 dark:text-red-300 text-xs flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                      <span>{addressError}</span>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="font-semibold block mb-1">Full Name *</label>
@@ -1411,7 +1458,13 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                         type="text"
                         required
                         value={savedAddress.fullName}
-                        onChange={(e) => setSavedAddress({ ...savedAddress, fullName: e.target.value })}
+                        onChange={(e) =>
+                          setSavedAddress({
+                            ...savedAddress,
+                            fullName: e.target.value.replace(/[^a-zA-Z\s.'-]/g, '').slice(0, 60),
+                          })
+                        }
+                        placeholder="e.g. Rahul Sharma"
                         className="w-full p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#1a2333] text-gray-900 dark:text-white focus:outline-none focus:border-blue-500"
                       />
                     </div>
@@ -1420,8 +1473,14 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                       <input
                         type="tel"
                         required
+                        maxLength={10}
                         value={savedAddress.phone}
-                        onChange={(e) => setSavedAddress({ ...savedAddress, phone: e.target.value })}
+                        onChange={(e) =>
+                          setSavedAddress({
+                            ...savedAddress,
+                            phone: e.target.value.replace(/\D/g, '').slice(0, 10),
+                          })
+                        }
                         placeholder="10-digit number"
                         className="w-full p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#1a2333] text-gray-900 dark:text-white focus:outline-none focus:border-blue-500"
                       />
@@ -1434,7 +1493,9 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                       rows={2}
                       required
                       value={savedAddress.address}
-                      onChange={(e) => setSavedAddress({ ...savedAddress, address: e.target.value })}
+                      onChange={(e) =>
+                        setSavedAddress({ ...savedAddress, address: e.target.value.slice(0, 250) })
+                      }
                       placeholder="Flat No, Building, Street, Landmark"
                       className="w-full p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#1a2333] text-gray-900 dark:text-white focus:outline-none focus:border-blue-500"
                     />
@@ -1447,7 +1508,13 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                         type="text"
                         required
                         value={savedAddress.city}
-                        onChange={(e) => setSavedAddress({ ...savedAddress, city: e.target.value })}
+                        onChange={(e) =>
+                          setSavedAddress({
+                            ...savedAddress,
+                            city: e.target.value.replace(/[^a-zA-Z\s-]/g, '').slice(0, 40),
+                          })
+                        }
+                        placeholder="e.g. Mumbai"
                         className="w-full p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#1a2333] text-gray-900 dark:text-white focus:outline-none focus:border-blue-500"
                       />
                     </div>
@@ -1457,7 +1524,13 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                         type="text"
                         required
                         value={savedAddress.state}
-                        onChange={(e) => setSavedAddress({ ...savedAddress, state: e.target.value })}
+                        onChange={(e) =>
+                          setSavedAddress({
+                            ...savedAddress,
+                            state: e.target.value.replace(/[^a-zA-Z\s-]/g, '').slice(0, 40),
+                          })
+                        }
+                        placeholder="e.g. Maharashtra"
                         className="w-full p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#1a2333] text-gray-900 dark:text-white focus:outline-none focus:border-blue-500"
                       />
                     </div>
@@ -1466,8 +1539,15 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                       <input
                         type="text"
                         required
+                        maxLength={6}
                         value={savedAddress.pincode}
-                        onChange={(e) => setSavedAddress({ ...savedAddress, pincode: e.target.value })}
+                        onChange={(e) =>
+                          setSavedAddress({
+                            ...savedAddress,
+                            pincode: e.target.value.replace(/\D/g, '').slice(0, 6),
+                          })
+                        }
+                        placeholder="400013"
                         className="w-full p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#1a2333] text-gray-900 dark:text-white focus:outline-none focus:border-blue-500"
                       />
                     </div>
