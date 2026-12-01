@@ -1109,8 +1109,10 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                                     ) : (
                                       <div className="p-3.5 rounded-xl border border-dashed border-gray-200 dark:border-gray-750 text-center text-xs space-y-0.5 bg-gray-50/50 dark:bg-gray-800/30">
                                         <p className="font-semibold text-gray-600 dark:text-gray-300">
-                                          {trade.status === 'Completed' || trade.status === 'Payout Completed'
+                                          {trade.status === 'Completed'
                                             ? 'Photos auto-deleted after trade completion'
+                                            : trade.status === 'Cancelled'
+                                            ? 'Photos auto-deleted after cancellation'
                                             : 'Photos auto-deleted (10-day retention policy)'}
                                         </p>
                                         <p className="text-[10px] text-gray-400">
@@ -1373,12 +1375,14 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
                                     ) : (
                                       <div className="p-3.5 rounded-xl border border-dashed border-gray-200 dark:border-gray-750 text-center text-xs space-y-0.5 bg-gray-50/50 dark:bg-gray-800/30">
                                         <p className="font-semibold text-gray-600 dark:text-gray-300">
-                                          {trade.status === 'Completed' || trade.status === 'Payout Completed'
-                                            ? 'Photos auto-deleted after trade completion'
+                                          {repair.status === 'Delivered'
+                                            ? 'Photos auto-deleted after repair delivery'
+                                            : repair.status === 'Cancelled'
+                                            ? 'Photos auto-deleted after cancellation'
                                             : 'Photos auto-deleted (10-day retention policy)'}
                                         </p>
                                         <p className="text-[10px] text-gray-400">
-                                          Physical inspection completed at DJN Tech lab.
+                                          Hardware service diagnostics completed by technician.
                                         </p>
                                       </div>
                                     )}
